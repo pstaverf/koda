@@ -1,4 +1,4 @@
-import { LogOut, Settings, UserRound, Users } from "lucide-react";
+import { LogOut, MessageCircle, Settings, UserRound, Users } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 import { logout } from "../api/auth.js";
 import { paths } from "../routes.js";
@@ -9,6 +9,7 @@ import { Avatar } from "./Avatar.js";
 import { GlassButton } from "./GlassButton.js";
 
 const items = [
+  { to: paths.chats, label: strings.nav.chats, icon: MessageCircle },
   { to: paths.profile, label: strings.nav.profile, icon: UserRound },
   { to: paths.friends, label: strings.nav.friends, icon: Users },
   { to: paths.settings, label: strings.nav.settings, icon: Settings }

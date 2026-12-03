@@ -54,7 +54,7 @@ export const PhotoStep = () => {
     return null;
   }
   if (user.displayName !== null) {
-    return <Navigate to={paths.profile} replace />;
+    return <Navigate to={paths.chats} replace />;
   }
 
   return (

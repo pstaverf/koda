@@ -1,10 +1,13 @@
 import { useEffect } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useLocation } from "react-router";
 import { startRealtime, stopRealtime } from "../ws/connection.js";
 import { BottomNav } from "./BottomNav.js";
 import { Sidebar } from "./Sidebar.js";
 
 export const AppShell = () => {
+  const { pathname } = useLocation();
+  const wide = pathname.startsWith("/chats");
+
   useEffect(() => {
     startRealtime();
     return () => {
@@ -13,7 +16,7 @@ export const AppShell = () => {
   }, []);
 
   return (
-    <div className="shell">
+    <div className={["shell", wide ? "shell-wide" : null].filter(Boolean).join(" ")}>
       <Sidebar />
       <main className="shell-main">
         <Outlet />

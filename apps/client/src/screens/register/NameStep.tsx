@@ -35,7 +35,7 @@ export const NameStep = () => {
       await finishRegistration(values.displayName);
       clearRegistrationEmail();
       toast.success(strings.register.name.done);
-      navigate(paths.profile);
+      navigate(paths.chats);
     } catch (failure) {
       if (failure instanceof ApiError && failure.fields?.displayName !== undefined) {
         setError("displayName", { type: "server", message: failure.fields.displayName });
@@ -49,7 +49,7 @@ export const NameStep = () => {
     return null;
   }
   if (user.displayName !== null) {
-    return <Navigate to={paths.profile} replace />;
+    return <Navigate to={paths.chats} replace />;
   }
 
   return (

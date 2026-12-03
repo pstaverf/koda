@@ -30,11 +30,14 @@ export const useAppearanceStore = create<AppearanceState>()(
 const mediaMatches = (query: string): boolean =>
   typeof window.matchMedia === "function" && window.matchMedia(query).matches;
 
+export const isReducedTransparency = (transparency: AppearancePreference): boolean =>
+  transparency === "on" || (transparency === "system" && mediaMatches("(prefers-reduced-transparency: reduce)"));
+
+export const isReducedMotion = (motion: AppearancePreference): boolean =>
+  motion === "on" || (motion === "system" && mediaMatches("(prefers-reduced-motion: reduce)"));
+
 export const applyAppearance = (transparency: AppearancePreference, motion: AppearancePreference): void => {
   const root = document.documentElement;
-  const reducedTransparency =
-    transparency === "on" || (transparency === "system" && mediaMatches("(prefers-reduced-transparency: reduce)"));
-  const reducedMotion = motion === "on" || (motion === "system" && mediaMatches("(prefers-reduced-motion: reduce)"));
-  root.dataset["reducedTransparency"] = reducedTransparency ? "true" : "false";
-  root.dataset["reducedMotion"] = reducedMotion ? "true" : "false";
+  root.dataset["reducedTransparency"] = isReducedTransparency(transparency) ? "true" : "false";
+  root.dataset["reducedMotion"] = isReducedMotion(motion) ? "true" : "false";
 };

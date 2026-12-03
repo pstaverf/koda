@@ -7,6 +7,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -18,6 +19,8 @@ export const audienceEnum = pgEnum("audience", ["all", "friends", "nobody"]);
 export const friendRequestsAudienceEnum = pgEnum("friend_requests_audience", ["all", "nobody"]);
 export const lastSeenFormatEnum = pgEnum("last_seen_format", ["exact", "recent"]);
 export const friendshipStatusEnum = pgEnum("friendship_status", ["pending", "accepted"]);
+export const conversationKindEnum = pgEnum("conversation_kind", ["channel", "dm"]);
+export const spaceRoleEnum = pgEnum("space_role", ["owner", "member"]);
 
 export const users = pgTable(
   "users",
@@ -124,6 +127,94 @@ export const presence = pgTable("presence", {
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow()
 });
 
+export const spaces = pgTable(
+  "spaces",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: varchar("name", { length: 48 }).notNull(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    inviteCode: varchar("invite_code", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("spaces_invite_code_unique").on(table.inviteCode), index("spaces_owner_id_index").on(table.ownerId)]
+);
+
+export const spaceMembers = pgTable(
+  "space_members",
+  {
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: spaceRoleEnum("role").notNull().default("member"),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [primaryKey({ columns: [table.spaceId, table.userId] }), index("space_members_user_id_index").on(table.userId)]
+);
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: conversationKindEnum("kind").notNull(),
+    spaceId: uuid("space_id").references(() => spaces.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 48 }),
+    topic: varchar("topic", { length: 160 }),
+    dmKey: varchar("dm_key", { length: 80 }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("conversations_dm_key_unique").on(table.dmKey),
+    index("conversations_space_id_index").on(table.spaceId)
+  ]
+);
+
+export const conversationMembers = pgTable(
+  "conversation_members",
+  {
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }).notNull().defaultNow(),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    primaryKey({ columns: [table.conversationId, table.userId] }),
+    index("conversation_members_user_id_index").on(table.userId)
+  ]
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    body: varchar("body", { length: 4000 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true })
+  },
+  (table) => [
+    index("messages_conversation_created_index").on(table.conversationId, table.createdAt),
+    index("messages_author_id_index").on(table.authorId)
+  ]
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type PrivacySettingsRow = typeof privacySettings.$inferSelect;
@@ -131,3 +222,8 @@ export type Friendship = typeof friendships.$inferSelect;
 export type Block = typeof blocks.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type PresenceRow = typeof presence.$inferSelect;
+export type Space = typeof spaces.$inferSelect;
+export type SpaceMember = typeof spaceMembers.$inferSelect;
+export type Conversation = typeof conversations.$inferSelect;
+export type ConversationMember = typeof conversationMembers.$inferSelect;
+export type Message = typeof messages.$inferSelect;

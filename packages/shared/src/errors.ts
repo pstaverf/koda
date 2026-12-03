@@ -45,7 +45,15 @@ export const errorCodes = [
   "BLOCK_NOT_FOUND",
   "BLOCKED",
   "ACCOUNT_DELETED",
-  "PRIVACY_INVALID"
+  "PRIVACY_INVALID",
+  "CHAT_NOT_FOUND",
+  "CHAT_ACCESS_DENIED",
+  "CHAT_NAME_INVALID",
+  "CHAT_MESSAGE_EMPTY",
+  "CHAT_MESSAGE_TOO_LONG",
+  "CHAT_INVITE_INVALID",
+  "CHAT_DM_SELF",
+  "CHAT_SEARCH_TOO_SHORT"
 ] as const;
 
 export type ErrorCode = (typeof errorCodes)[number];

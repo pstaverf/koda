@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { chatMessageSchema } from "./chats.js";
 import { isValidTimeZone, WS_SUBSCRIBE_MAX_USERS } from "./constants.js";
 import { presenceStatusSchema, publicUserSchema } from "./profile.js";
 
@@ -9,7 +10,9 @@ export const wsServerEventTypes = [
   "friends:request_received",
   "friends:request_cancelled",
   "friends:accepted",
-  "friends:removed"
+  "friends:removed",
+  "chat:message",
+  "chats:updated"
 ] as const;
 
 export const wsEnvelopeSchema = z.object({
@@ -41,6 +44,16 @@ export const wsFriendEventPayloadSchema = z.object({
 });
 export type WsFriendEventPayload = z.infer<typeof wsFriendEventPayloadSchema>;
 
+export const wsChatMessagePayloadSchema = z.object({
+  message: chatMessageSchema
+});
+export type WsChatMessagePayload = z.infer<typeof wsChatMessagePayloadSchema>;
+
+export const wsChatsUpdatedPayloadSchema = z.object({
+  spaceId: z.uuid().optional()
+});
+export type WsChatsUpdatedPayload = z.infer<typeof wsChatsUpdatedPayloadSchema>;
+
 export type WsEnvelope<TType extends string, TPayload> = {
   type: TType;
   payload: TPayload;
@@ -56,4 +69,6 @@ export type WsServerEvent =
   | WsEnvelope<"friends:request_received", WsFriendEventPayload>
   | WsEnvelope<"friends:request_cancelled", WsFriendEventPayload>
   | WsEnvelope<"friends:accepted", WsFriendEventPayload>
-  | WsEnvelope<"friends:removed", WsFriendEventPayload>;
+  | WsEnvelope<"friends:removed", WsFriendEventPayload>
+  | WsEnvelope<"chat:message", WsChatMessagePayload>
+  | WsEnvelope<"chats:updated", WsChatsUpdatedPayload>;

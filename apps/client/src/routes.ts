@@ -7,6 +7,7 @@ export const paths = {
   registerPhoto: "/register/photo",
   registerName: "/register/name",
   reset: "/reset",
+  chats: "/chats",
   profile: "/profile",
   profileUser: "/users/:publicId",
   friends: "/friends",

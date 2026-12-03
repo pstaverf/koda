@@ -49,7 +49,15 @@ export const errorStatus: Record<ErrorCode, number> = {
   BLOCK_NOT_FOUND: 404,
   BLOCKED: 403,
   ACCOUNT_DELETED: 403,
-  PRIVACY_INVALID: 400
+  PRIVACY_INVALID: 400,
+  CHAT_NOT_FOUND: 404,
+  CHAT_ACCESS_DENIED: 403,
+  CHAT_NAME_INVALID: 400,
+  CHAT_MESSAGE_EMPTY: 400,
+  CHAT_MESSAGE_TOO_LONG: 400,
+  CHAT_INVITE_INVALID: 404,
+  CHAT_DM_SELF: 400,
+  CHAT_SEARCH_TOO_SHORT: 400
 };
 
 export const englishMessage = (code: ErrorCode): string => code.toLowerCase().replaceAll("_", " ");

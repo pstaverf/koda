@@ -44,7 +44,7 @@ export const Login = () => {
       return;
     }
     const state = location.state as RedirectState | null;
-    const target = typeof state?.from === "string" && state.from.startsWith("/") ? state.from : paths.profile;
+    const target = typeof state?.from === "string" && state.from.startsWith("/") ? state.from : paths.chats;
     navigate(target, { replace: true });
   };
 

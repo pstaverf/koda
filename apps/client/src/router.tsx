@@ -5,6 +5,7 @@ import { GlassButton } from "./components/GlassButton.js";
 import { GlassPanel } from "./components/GlassPanel.js";
 import { KodaLogo } from "./components/KodaLogo.js";
 import { Spinner } from "./components/Spinner.js";
+import { Chats } from "./screens/Chats.js";
 import { CodeStep } from "./screens/register/CodeStep.js";
 import { EmailStep } from "./screens/register/EmailStep.js";
 import { NameStep } from "./screens/register/NameStep.js";
@@ -61,7 +62,7 @@ const RequireGuest = () => {
       return <Navigate to={paths.registerPhoto} replace />;
     }
     const state = location.state as RedirectState | null;
-    const target = typeof state?.from === "string" && state.from.startsWith("/") ? state.from : paths.profile;
+    const target = typeof state?.from === "string" && state.from.startsWith("/") ? state.from : paths.chats;
     return <Navigate to={target} replace />;
   }
   return <Outlet />;
@@ -72,7 +73,7 @@ const HomeRedirect = () => {
   if (status === "loading") {
     return <SessionSplash />;
   }
-  return <Navigate to={status === "authenticated" ? paths.profile : paths.login} replace />;
+  return <Navigate to={status === "authenticated" ? paths.chats : paths.login} replace />;
 };
 
 const SectionPending = ({ title }: { title: string }) => (
@@ -132,6 +133,7 @@ export const router = createBrowserRouter([
       {
         element: <AppShell />,
         children: [
+          { path: paths.chats, element: <Chats /> },
           { path: paths.profile, element: <Profile /> },
           { path: paths.profileUser, element: <UserProfile /> },
           { path: paths.friends, element: <SectionPending title={strings.nav.friends} /> },

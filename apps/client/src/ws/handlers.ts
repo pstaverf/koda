@@ -1,4 +1,8 @@
-import { wsEnvelopeSchema, wsFriendEventPayloadSchema, wsPresenceUpdatePayloadSchema } from "@koda/shared/ws";
+import type { ChatMessage, ChatMessagesPage } from "@koda/shared/chats";
+import { wsChatMessagePayloadSchema, wsEnvelopeSchema, wsFriendEventPayloadSchema, wsPresenceUpdatePayloadSchema } from "@koda/shared/ws";
+import { markRead } from "../api/chats.js";
+import { queryClient } from "../lib/queryClient.js";
+import { useChatUiStore } from "../store/chat.js";
 import { useFriendsStore } from "../store/friends.js";
 import { usePresenceStore } from "../store/presence.js";
 
@@ -7,6 +11,19 @@ const parseJson = (raw: string): unknown => {
     return JSON.parse(raw) as unknown;
   } catch {
     return null;
+  }
+};
+
+const applyChatMessage = (message: ChatMessage): void => {
+  const key = ["chat-messages", message.conversationId];
+  queryClient.setQueryData<ChatMessagesPage>(key, (current) =>
+    current === undefined || current.messages.some((item) => item.id === message.id)
+      ? current
+      : { ...current, messages: [...current.messages, message] }
+  );
+  void queryClient.invalidateQueries({ queryKey: ["chats"] });
+  if (useChatUiStore.getState().activeConversationId === message.conversationId) {
+    void markRead(message.conversationId).catch(() => undefined);
   }
 };
 
@@ -50,6 +67,18 @@ export const handleServerMessage = (raw: string): void => {
       if (event.success) {
         useFriendsStore.getState().removed(event.data.user);
       }
+      return;
+    }
+    case "chat:message": {
+      const event = wsChatMessagePayloadSchema.safeParse(payload);
+      if (!event.success) {
+        return;
+      }
+      applyChatMessage(event.data.message);
+      return;
+    }
+    case "chats:updated": {
+      void queryClient.invalidateQueries({ queryKey: ["chats"] });
       return;
     }
     default:

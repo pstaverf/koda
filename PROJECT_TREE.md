@@ -16,6 +16,7 @@
     - `tsconfig.json`
     - `src/`
       - `auth.ts`
+      - `chats.ts`
       - `constants.ts`
       - `errors.ts`
       - `friends.ts`
@@ -31,6 +32,7 @@
     - `drizzle.config.ts`
     - `drizzle/`
       - `0000_initial.sql`
+      - `0001_productive_madelyne_pryor.sql`
       - `meta/_journal.json`
       - `meta/0000_snapshot.json`
     - `test/`
@@ -78,6 +80,8 @@
       - `profile/service.ts`
       - `friends/routes.ts`
       - `friends/service.ts`
+      - `chats/routes.ts`
+      - `chats/service.ts`
       - `blocks/routes.ts`
       - `blocks/service.ts`
       - `privacy/routes.ts`
@@ -111,12 +115,14 @@
       - `styles/glass.css`
       - `styles/screens.css`
       - `styles/app.css`
+      - `styles/chat.css`
       - `styles/animations.css`
       - `api/http.ts`
       - `api/auth.ts`
       - `api/profile.ts`
       - `api/media.ts`
       - `api/friends.ts`
+      - `api/chats.ts`
       - `api/blocks.ts`
       - `api/privacy.ts`
       - `api/sessions.ts`
@@ -127,6 +133,7 @@
       - `store/session.ts`
       - `store/profile.ts`
       - `store/friends.ts`
+      - `store/chat.ts`
       - `store/presence.ts`
       - `store/toasts.ts`
       - `store/appearance.ts`
@@ -150,6 +157,8 @@
       - `components/GlassToggle.tsx`
       - `components/ImageCropper.tsx`
       - `components/KodaLogo.tsx`
+      - `components/KodaMark3D.tsx`
+      - `components/ShaderBackdrop.tsx`
       - `components/Modal.tsx`
       - `components/PasswordField.tsx`
       - `components/PasswordStrength.tsx`
@@ -158,6 +167,7 @@
       - `components/Steps.tsx`
       - `components/Toasts.tsx`
       - `components/Turnstile.tsx`
+      - `screens/Chats.tsx`
       - `screens/Login.tsx`
       - `screens/ResetPassword.tsx`
       - `screens/Profile.tsx`
@@ -199,6 +209,7 @@
 
 - `/login` — вход
 - `/register`, `/register/code`, `/register/password`, `/register/photo`, `/register/name` — регистрация по шагам
+- `/chats` — мессенджер: пространства, каналы, личные чаты, поиск; открытый чат задаётся `?c=<conversationId>`
 - `/reset` — сброс пароля
 - `/profile` — свой профиль
 - `/users/:publicId` — профиль пользователя
@@ -224,6 +235,15 @@
 - `S3_ENDPOINT` — адрес SeaweedFS S3 для запросов сервера (`http://localhost:8333`).
 - `S3_PUBLIC_ENDPOINT` — адрес, попадающий в presigned-ссылки и доступный из браузера; пустое значение означает `S3_ENDPOINT`. Для туннеля задаётся отдельно от `S3_ENDPOINT`.
 - Presigned GET подписывается публичным адресом; запросы put и delete сервер выполняет через внутренний `S3_ENDPOINT`.
+
+## Чаты
+
+- Пространство (`spaces`) содержит участников (`space_members`) и текстовые каналы (`conversations` с `kind=channel`); личный чат — `conversations` с `kind=dm` и уникальным `dm_key` по паре пользователей.
+- Доступ к каналу и личному чату проверяется по `conversation_members`: в канал записываются все участники пространства при создании, вступлении и создании канала.
+- `messages` хранит сообщения с `author_id`, `created_at` и мягким удалением (`deleted_at`); непрочитанные считаются по `conversation_members.last_read_at`.
+- API: `GET /chats`, `POST /chats/spaces`, `POST /chats/spaces/join`, `POST /chats/spaces/:spaceId/channels`, `POST /chats/dms`, `GET|POST /chats/conversations/:conversationId/messages`, `POST /chats/conversations/:conversationId/read`, `GET /chats/search?q=`.
+- WebSocket-событие `chat:message` с полем `message` публикуется всем участникам беседы через `ws:user:{user_id}`; клиент добавляет сообщение в кэш и обновляет счётчики непрочитанного.
+- Интерфейс: рельса пространств, список каналов и личных чатов, поток сообщений с группировкой, композер, поиск по сообщениям, модальные окна создания пространства/канала, вступления и нового чата. Фон — анимированный шейдер-градиент (`@shadergradient/react`), логотип в пустом чате — 3D (`@react-three/fiber`).
 
 ## Схема Redis
 

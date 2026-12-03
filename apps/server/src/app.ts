@@ -8,6 +8,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { registerAccountRoutes } from "./account/routes.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import { registerBlockRoutes } from "./blocks/routes.js";
+import { registerChatRoutes } from "./chats/routes.js";
 import { pingDatabase } from "./db/client.js";
 import { registerFriendRoutes } from "./friends/routes.js";
 import { registerMediaRoutes } from "./media/routes.js";
@@ -66,6 +67,7 @@ export const buildApp = (): FastifyInstance => {
   app.register(registerPrivacyRoutes, { prefix: API_PREFIX });
   app.register(registerSessionRoutes, { prefix: API_PREFIX });
   app.register(registerAccountRoutes, { prefix: API_PREFIX });
+  app.register(registerChatRoutes, { prefix: API_PREFIX });
   app.register(registerWsRoutes, { prefix: API_PREFIX });
 
   return app;
