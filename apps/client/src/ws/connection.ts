@@ -4,7 +4,7 @@ import {
   WS_RECONNECT_MAX_MS,
   WS_RECONNECT_MIN_MS
 } from "@koda/shared/constants";
-import type { WsChatTypingPayload, WsClientMessage, WsPresenceSubscribePayload } from "@koda/shared/ws";
+import type { WsCallSignalPayload, WsChatTypingPayload, WsClientMessage, WsPresenceSubscribePayload } from "@koda/shared/ws";
 import { onSignOut, refreshSession, signOutLocally } from "../api/http.js";
 import { getTimeZone } from "../lib/timezone.js";
 import { useSessionStore } from "../store/session.js";
@@ -44,6 +44,14 @@ const send = (ws: WebSocket, message: WsClientMessage): void => {
 const sendWatchList = (ws: WebSocket): void => {
   const payload: WsPresenceSubscribePayload = { userIds: [...useWsStore.getState().watchedUserIds] };
   send(ws, { type: "presence:subscribe", payload });
+};
+
+export const sendCallSignal = (payload: WsCallSignalPayload): void => {
+  const current = socket;
+  if (current === null || current.readyState !== WebSocket.OPEN || !useWsStore.getState().authenticated) {
+    return;
+  }
+  send(current, { type: "call:signal", payload });
 };
 
 export const notifyTyping = (conversationId: string): void => {

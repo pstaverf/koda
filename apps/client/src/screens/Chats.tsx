@@ -11,7 +11,12 @@ import {
   Megaphone,
   MessageCircle,
   Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
   Plus,
+  Video,
+  VideoOff,
   Search,
   SendHorizonal,
   Trash2,
@@ -46,6 +51,7 @@ import { useChatUiStore } from "../store/chat.js";
 import { usePresenceStore } from "../store/presence.js";
 import { useSessionStore } from "../store/session.js";
 import { useTypingStore } from "../store/typing.js";
+import { useCallStore } from "../store/call.js";
 import { toast } from "../store/toasts.js";
 import { notifyTyping } from "../ws/connection.js";
 import { useWsStore } from "../ws/store.js";
@@ -240,6 +246,9 @@ export const Chats = () => {
   const [recording, setRecording] = useState(false);
   const [recordMs, setRecordMs] = useState(0);
   const [voicePending, setVoicePending] = useState(false);
+  const call = useCallStore();
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordStreamRef = useRef<MediaStream | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
@@ -316,6 +325,18 @@ export const Chats = () => {
 
   const peer = activeConversation?.kind === "dm" ? activeConversation.peer : null;
   const presence = usePresenceStore((state) => (peer === null ? undefined : state.byUserId[peer.id]));
+
+  useEffect(() => {
+    if (remoteVideoRef.current !== null) {
+      remoteVideoRef.current.srcObject = call.remoteStream;
+    }
+  }, [call.remoteStream]);
+
+  useEffect(() => {
+    if (localVideoRef.current !== null) {
+      localVideoRef.current.srcObject = call.localStream;
+    }
+  }, [call.localStream]);
   const typingByConversation = useTypingStore((state) => state.byConversation);
   const activeTypers = conversationId === null ? [] : typingByConversation[conversationId] ?? [];
 
@@ -771,6 +792,39 @@ export const Chats = () => {
                 </span>
               ) : null}
 
+              {activeConversation.kind === "dm" && peer !== null ? (
+                <div className="chat-call-actions">
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label="Аудиозвонок"
+                    title="Аудиозвонок"
+                    disabled={call.status !== "idle" || conversationId === null}
+                    onClick={() => {
+                      if (conversationId !== null) {
+                        void call.startCall(peer, conversationId, "voice");
+                      }
+                    }}
+                  >
+                    <Phone size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label="Видеозвонок"
+                    title="Видеозвонок"
+                    disabled={call.status !== "idle" || conversationId === null}
+                    onClick={() => {
+                      if (conversationId !== null) {
+                        void call.startCall(peer, conversationId, "video");
+                      }
+                    }}
+                  >
+                    <Video size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
+
               {searchInput.length > 0 ? (
                 <button
                   type="button"
@@ -987,6 +1041,48 @@ export const Chats = () => {
           />
         </div>
       </Modal>
+
+      {call.status !== "idle" ? (
+        <div className="call-overlay" role="dialog" aria-modal="true">
+          {call.status === "incoming" ? (
+            <div className="call-card">
+              <Avatar name={call.peerName ?? "Собеседник"} publicId={call.peerId ?? ""} url={call.peerAvatar} size={72} />
+              <h2 className="title-2">{call.peerName ?? "Собеседник"}</h2>
+              <p className="text-secondary">Входящий {call.kind === "video" ? "видео" : "аудио"}звонок</p>
+              <div className="call-actions">
+                <button type="button" className="call-button call-button-danger" onClick={call.rejectCall}>
+                  <PhoneOff size={20} aria-hidden="true" />
+                </button>
+                <button type="button" className="call-button call-button-success" onClick={() => void call.acceptCall()}>
+                  <Phone size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="call-stage">
+              <video ref={remoteVideoRef} className="call-remote" autoPlay playsInline />
+              <video ref={localVideoRef} className="call-local" autoPlay playsInline muted />
+              <div className="call-meta">
+                <strong>{call.peerName ?? "Собеседник"}</strong>
+                <span>{call.status === "connected" ? "Соединено" : call.status === "outgoing" ? "Вызов…" : "Соединение…"}</span>
+              </div>
+              <div className="call-controls">
+                <button type="button" className="call-control" onClick={call.toggleMute} aria-label={call.muted ? "Включить микрофон" : "Выключить микрофон"}>
+                  {call.muted ? <MicOff size={20} aria-hidden="true" /> : <Mic size={20} aria-hidden="true" />}
+                </button>
+                {call.kind === "video" ? (
+                  <button type="button" className="call-control" onClick={call.toggleCamera} aria-label={call.cameraOff ? "Включить камеру" : "Выключить камеру"}>
+                    {call.cameraOff ? <VideoOff size={20} aria-hidden="true" /> : <Video size={20} aria-hidden="true" />}
+                  </button>
+                ) : null}
+                <button type="button" className="call-control call-control-danger" onClick={call.endCall} aria-label="Завершить звонок">
+                  <PhoneOff size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 };

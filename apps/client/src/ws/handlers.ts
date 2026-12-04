@@ -4,7 +4,8 @@ import {
   wsEnvelopeSchema,
   wsFriendEventPayloadSchema,
   wsPresenceUpdatePayloadSchema,
-  wsTypingUpdatePayloadSchema
+  wsTypingUpdatePayloadSchema,
+  wsCallSignalPayloadSchema
 } from "@koda/shared/ws";
 import { markRead } from "../api/chats.js";
 import { queryClient } from "../lib/queryClient.js";
@@ -13,6 +14,7 @@ import { useFriendsStore } from "../store/friends.js";
 import { usePresenceStore } from "../store/presence.js";
 import { useTypingStore } from "../store/typing.js";
 import { useWsStore } from "./store.js";
+import { useCallStore } from "../store/call.js";
 
 const parseJson = (raw: string): unknown => {
   try {
@@ -99,6 +101,13 @@ export const handleServerMessage = (raw: string): void => {
     }
     case "chats:updated": {
       void queryClient.invalidateQueries({ queryKey: ["chats"] });
+      return;
+    }
+    case "call:signal": {
+      const event = wsCallSignalPayloadSchema.safeParse(payload);
+      if (event.success) {
+        useCallStore.getState().handleSignal(event.data);
+      }
       return;
     }
     default:
