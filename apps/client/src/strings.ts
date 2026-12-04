@@ -76,6 +76,8 @@ export const strings = {
     yesterday: "Вчера",
     members: "участников",
     back: "Назад к списку",
+    typing: "печатает…",
+    typingMany: "несколько человек печатают…",
     recordVoice: "Голосовое сообщение",
     sendVoice: "Отправить голосовое",
     recording: "Идёт запись",
@@ -213,6 +215,44 @@ export const strings = {
     logout: "Выйти",
     loggedOut: "Вы вышли из аккаунта"
   },
+  friends: {
+    title: "Друзья",
+    subtitle: "Люди, с которыми вы общаетесь",
+    addTitle: "Добавить в друзья",
+    addHint: "Введите ID пользователя, например #A1B2C3D4E.",
+    addPlaceholder: "ID пользователя",
+    add: "Отправить заявку",
+    requestSent: "Заявка отправлена",
+    accept: "Принять",
+    decline: "Отклонить",
+    cancel: "Отменить",
+    remove: "Удалить",
+    message: "Написать",
+    accepted: "Теперь вы друзья",
+    declined: "Заявка отклонена",
+    cancelled: "Заявка отменена",
+    removed: "Пользователь удалён из друзей",
+    tabs: {
+      friends: "Друзья",
+      requests: "Заявки",
+      history: "История"
+    },
+    emptyFriends: "Пока нет друзей. Найдите человека по ID и отправьте заявку.",
+    emptyIncoming: "Новых заявок нет",
+    emptyOutgoing: "Вы не отправили заявок",
+    emptyHistory: "Здесь появятся заявки и изменения в друзьях",
+    incoming: "Входящие",
+    outgoing: "Исходящие",
+    loadMore: "Показать ещё",
+    since: (date: string): string => `В друзьях с ${date}`,
+    events: {
+      requested: { outgoing: "Вы отправили заявку", incoming: "Вам отправили заявку" },
+      accepted: { outgoing: "Вы приняли заявку", incoming: "Заявка принята" },
+      declined: { outgoing: "Вы отклонили заявку", incoming: "Заявка отклонена" },
+      cancelled: { outgoing: "Вы отменили заявку", incoming: "Заявка отменена" },
+      removed: { outgoing: "Вы удалили из друзей", incoming: "Вас удалили из друзей" }
+    }
+  },
   user: {
     notFound: "Профиль недоступен",
     toFriends: "К друзьям",
@@ -226,7 +266,14 @@ export const strings = {
       outgoing: "Заявка отправлена",
       incoming: "Хочет добавить вас",
       friends: "Вы друзья"
-    }
+    },
+    addFriend: "Добавить в друзья",
+    accept: "Принять заявку",
+    decline: "Отклонить",
+    cancel: "Отменить заявку",
+    removeFriend: "Удалить из друзей",
+    message: "Написать",
+    friendRequestSent: "Заявка отправлена"
   },
   register: {
     subtitle: "Создайте аккаунт Koda",

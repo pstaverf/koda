@@ -20,6 +20,13 @@ export const audienceEnum = pgEnum("audience", ["all", "friends", "nobody"]);
 export const friendRequestsAudienceEnum = pgEnum("friend_requests_audience", ["all", "nobody"]);
 export const lastSeenFormatEnum = pgEnum("last_seen_format", ["exact", "recent"]);
 export const friendshipStatusEnum = pgEnum("friendship_status", ["pending", "accepted"]);
+export const friendEventTypeEnum = pgEnum("friend_event_type", [
+  "requested",
+  "accepted",
+  "declined",
+  "cancelled",
+  "removed"
+]);
 export const conversationKindEnum = pgEnum("conversation_kind", ["channel", "dm"]);
 export const spaceRoleEnum = pgEnum("space_role", ["owner", "member"]);
 
@@ -97,6 +104,26 @@ export const friendships = pgTable(
     index("friendships_user_b_index").on(table.userB),
     check("friendships_pair_order_check", sql`${table.userA} < ${table.userB}`),
     check("friendships_requested_by_check", sql`${table.requestedBy} in (${table.userA}, ${table.userB})`)
+  ]
+);
+
+export const friendEvents = pgTable(
+  "friend_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    targetId: uuid("target_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: friendEventTypeEnum("type").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index("friend_events_actor_created_index").on(table.actorId, table.createdAt),
+    index("friend_events_target_created_index").on(table.targetId, table.createdAt),
+    check("friend_events_not_self_check", sql`${table.actorId} <> ${table.targetId}`)
   ]
 );
 
@@ -244,6 +271,7 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type PrivacySettingsRow = typeof privacySettings.$inferSelect;
 export type Friendship = typeof friendships.$inferSelect;
+export type FriendEvent = typeof friendEvents.$inferSelect;
 export type Block = typeof blocks.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type PresenceRow = typeof presence.$inferSelect;

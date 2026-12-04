@@ -1,5 +1,10 @@
-import { WS_PATH, WS_RECONNECT_MAX_MS, WS_RECONNECT_MIN_MS } from "@koda/shared/constants";
-import type { WsClientMessage, WsPresenceSubscribePayload } from "@koda/shared/ws";
+import {
+  CHAT_TYPING_CLIENT_INTERVAL_MS,
+  WS_PATH,
+  WS_RECONNECT_MAX_MS,
+  WS_RECONNECT_MIN_MS
+} from "@koda/shared/constants";
+import type { WsChatTypingPayload, WsClientMessage, WsPresenceSubscribePayload } from "@koda/shared/ws";
 import { onSignOut, refreshSession, signOutLocally } from "../api/http.js";
 import { getTimeZone } from "../lib/timezone.js";
 import { useSessionStore } from "../store/session.js";
@@ -18,6 +23,7 @@ let started = false;
 let attempt = 0;
 let reconnectTimer: Timer | null = null;
 let stableTimer: Timer | null = null;
+const typingSentAt = new Map<string, number>();
 
 const clearTimer = (timer: Timer | null): null => {
   if (timer !== null) {
@@ -38,6 +44,21 @@ const send = (ws: WebSocket, message: WsClientMessage): void => {
 const sendWatchList = (ws: WebSocket): void => {
   const payload: WsPresenceSubscribePayload = { userIds: [...useWsStore.getState().watchedUserIds] };
   send(ws, { type: "presence:subscribe", payload });
+};
+
+export const notifyTyping = (conversationId: string): void => {
+  const now = Date.now();
+  const last = typingSentAt.get(conversationId) ?? 0;
+  if (now - last < CHAT_TYPING_CLIENT_INTERVAL_MS) {
+    return;
+  }
+  const current = socket;
+  if (current === null || current.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  typingSentAt.set(conversationId, now);
+  const payload: WsChatTypingPayload = { conversationId };
+  send(current, { type: "chat:typing", payload });
 };
 
 const nextDelay = (): number => {
@@ -121,6 +142,7 @@ const stop = (): void => {
   if (current !== null) {
     current.close(normalClosureCode, "stopped");
   }
+  typingSentAt.clear();
   useWsStore.getState().watch([]);
   useWsStore.getState().setStatus("idle");
 };

@@ -45,7 +45,9 @@ import { errorText, strings, type ClientErrorCode } from "../strings.js";
 import { useChatUiStore } from "../store/chat.js";
 import { usePresenceStore } from "../store/presence.js";
 import { useSessionStore } from "../store/session.js";
+import { useTypingStore } from "../store/typing.js";
 import { toast } from "../store/toasts.js";
+import { notifyTyping } from "../ws/connection.js";
 import { useWsStore } from "../ws/store.js";
 
 type Dialog = "space" | "channel" | "join" | "dm" | null;
@@ -314,6 +316,8 @@ export const Chats = () => {
 
   const peer = activeConversation?.kind === "dm" ? activeConversation.peer : null;
   const presence = usePresenceStore((state) => (peer === null ? undefined : state.byUserId[peer.id]));
+  const typingByConversation = useTypingStore((state) => state.byConversation);
+  const activeTypers = conversationId === null ? [] : typingByConversation[conversationId] ?? [];
 
   useEffect(() => {
     if (peer !== null) {
@@ -710,6 +714,9 @@ export const Chats = () => {
             >
               <Avatar name={dm.user.displayName} publicId={dm.user.publicId} url={dm.user.avatarUrl} size={26} />
               <span className="chat-channel-name">{dm.user.displayName}</span>
+              {(typingByConversation[dm.id]?.length ?? 0) > 0 ? (
+                <span className="chat-typing">{strings.chat.typing}</span>
+              ) : null}
               {dm.unreadCount > 0 ? <span className="chat-unread">{dm.unreadCount}</span> : null}
             </button>
           ))}
@@ -748,9 +755,13 @@ export const Chats = () => {
                 <span className="text-tertiary">
                   {activeConversation.kind === "channel"
                     ? activeConversation.topic ?? activeConversation.spaceName ?? ""
-                    : dmPeerOnline
-                      ? strings.user.online
-                      : presence?.lastSeenText ?? strings.user.offline}
+                    : activeTypers.length > 0
+                      ? activeTypers.length === 1
+                        ? strings.chat.typing
+                        : strings.chat.typingMany
+                      : dmPeerOnline
+                        ? strings.user.online
+                        : presence?.lastSeenText ?? strings.user.offline}
                 </span>
               </div>
               {activeConversation.kind === "channel" && activeSpace !== null ? (
@@ -836,7 +847,12 @@ export const Chats = () => {
                   maxLength={CHAT_MESSAGE_MAX_LENGTH}
                   placeholder={strings.chat.placeholder}
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    if (event.target.value.trim().length > 0 && conversationId !== null) {
+                      notifyTyping(conversationId);
+                    }
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();

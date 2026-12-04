@@ -7,6 +7,7 @@ import { KodaLogo } from "./components/KodaLogo.js";
 import { Spinner } from "./components/Spinner.js";
 import { AuthCallback } from "./screens/AuthCallback.js";
 import { Chats } from "./screens/Chats.js";
+import { Friends } from "./screens/Friends.js";
 import { CodeStep } from "./screens/register/CodeStep.js";
 import { EmailStep } from "./screens/register/EmailStep.js";
 import { NameStep } from "./screens/register/NameStep.js";
@@ -78,13 +79,6 @@ const HomeRedirect = () => {
   return <Navigate to={status === "authenticated" ? paths.chats : paths.login} replace />;
 };
 
-const SectionPending = ({ title }: { title: string }) => (
-  <GlassPanel className="profile-view">
-    <h1 className="title-3">{title}</h1>
-    <p className="text-secondary">{strings.nav.pending}</p>
-  </GlassPanel>
-);
-
 const NotFound = () => {
   const navigate = useNavigate();
   return (
@@ -139,7 +133,7 @@ export const router = createBrowserRouter([
           { path: paths.chats, element: <Chats /> },
           { path: paths.profile, element: <Profile /> },
           { path: paths.profileUser, element: <UserProfile /> },
-          { path: paths.friends, element: <SectionPending title={strings.nav.friends} /> },
+          { path: paths.friends, element: <Friends /> },
           { path: paths.settings, element: <Settings /> }
         ]
       }

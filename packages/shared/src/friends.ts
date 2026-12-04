@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FRIEND_HISTORY_PAGE_SIZE } from "./constants.js";
 import { friendStateSchema, publicIdSchema, publicUserSchema } from "./profile.js";
 
 export const targetUserInput = z.object({
@@ -30,6 +31,33 @@ export const friendStateResultSchema = z.object({
   state: friendStateSchema
 });
 export type FriendStateResult = z.infer<typeof friendStateResultSchema>;
+
+export const friendEventTypeSchema = z.enum(["requested", "accepted", "declined", "cancelled", "removed"]);
+export type FriendEventType = z.infer<typeof friendEventTypeSchema>;
+
+export const friendHistoryDirectionSchema = z.enum(["incoming", "outgoing"]);
+export type FriendHistoryDirection = z.infer<typeof friendHistoryDirectionSchema>;
+
+export const friendHistoryItemSchema = z.object({
+  id: z.uuid(),
+  type: friendEventTypeSchema,
+  direction: friendHistoryDirectionSchema,
+  user: publicUserSchema,
+  createdAt: z.string()
+});
+export type FriendHistoryItem = z.infer<typeof friendHistoryItemSchema>;
+
+export const friendHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(FRIEND_HISTORY_PAGE_SIZE).optional(),
+  before: z.iso.datetime({ offset: true }).optional()
+});
+export type FriendHistoryQuery = z.infer<typeof friendHistoryQuerySchema>;
+
+export const friendHistorySchema = z.object({
+  items: z.array(friendHistoryItemSchema),
+  nextBefore: z.string().nullable()
+});
+export type FriendHistory = z.infer<typeof friendHistorySchema>;
 
 export const blockedUserItemSchema = z.object({
   user: publicUserSchema,

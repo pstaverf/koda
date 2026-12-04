@@ -36,6 +36,7 @@ export const PUBLIC_ID_LENGTH = 9;
 export const PUBLIC_ID_ATTEMPTS = 3;
 
 export const FRIEND_REQUESTS_PER_DAY = 50;
+export const FRIEND_HISTORY_PAGE_SIZE = 40;
 
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const BANNER_MAX_BYTES = 10 * 1024 * 1024;
@@ -53,6 +54,9 @@ export const WS_PONG_TIMEOUT_MS = 60000;
 export const WS_RECONNECT_MIN_MS = 1000;
 export const WS_RECONNECT_MAX_MS = 30000;
 export const WS_SUBSCRIBE_MAX_USERS = 200;
+export const CHAT_TYPING_THROTTLE_SECONDS = 3;
+export const CHAT_TYPING_TTL_MS = 6000;
+export const CHAT_TYPING_CLIENT_INTERVAL_MS = 2500;
 
 export const DELETED_ACCOUNT_RETENTION_DAYS = 14;
 

@@ -1,10 +1,16 @@
-import { FRIEND_REQUESTS_PER_DAY } from "@koda/shared/constants";
-import type { FriendRequestItem, FriendsOverview, FriendStateResult } from "@koda/shared/friends";
+import { FRIEND_HISTORY_PAGE_SIZE, FRIEND_REQUESTS_PER_DAY } from "@koda/shared/constants";
+import type {
+  FriendEventType,
+  FriendHistory,
+  FriendRequestItem,
+  FriendsOverview,
+  FriendStateResult
+} from "@koda/shared/friends";
 import type { PublicUser } from "@koda/shared/profile";
 import type { WsServerEvent } from "@koda/shared/ws";
-import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { blocks, friendships, privacySettings, users, type User } from "../db/schema.js";
+import { blocks, friendEvents, friendships, privacySettings, users, type User } from "../db/schema.js";
 import { AppError } from "../lib/errors.js";
 import { consumeLimit } from "../lib/rateLimit.js";
 import { mediaUrl } from "../media/urls.js";
@@ -115,6 +121,15 @@ const deletePair = async (tx: Tx, left: string, right: string): Promise<void> =>
   await tx.delete(friendships).where(and(eq(friendships.userA, userA), eq(friendships.userB, userB)));
 };
 
+const recordEvent = async (
+  tx: Tx,
+  actorId: string,
+  targetId: string,
+  type: FriendEventType
+): Promise<void> => {
+  await tx.insert(friendEvents).values({ actorId, targetId, type });
+};
+
 const friendEvent = (
   type: "friends:request_received" | "friends:request_cancelled" | "friends:accepted" | "friends:removed",
   user: PublicUser
@@ -151,6 +166,7 @@ export const sendFriendRequest = async (userId: string, publicId: string): Promi
         .update(friendships)
         .set({ status: "accepted" })
         .where(and(eq(friendships.userA, userA), eq(friendships.userB, userB), eq(friendships.status, "pending")));
+      await recordEvent(tx, me.id, target.id, "accepted");
       return "friends" as const;
     }
     if ((await readRequestsAudience(tx, target.id)) === "nobody") {
@@ -165,6 +181,7 @@ export const sendFriendRequest = async (userId: string, publicId: string): Promi
     if (inserted.length === 0) {
       throw new AppError("FRIEND_REQUEST_EXISTS");
     }
+    await recordEvent(tx, me.id, target.id, "requested");
     return "outgoing" as const;
   });
   const meView = await presentListUser(me);
@@ -188,7 +205,7 @@ export const cancelFriendRequest = async (userId: string, publicId: string): Pro
   const [userA, userB] = orderedPair(me.id, target.id);
   const removed = await db.transaction(async (tx) => {
     await lockPair(tx, me.id, target.id);
-    return tx
+    const deleted = await tx
       .delete(friendships)
       .where(
         and(
@@ -199,6 +216,10 @@ export const cancelFriendRequest = async (userId: string, publicId: string): Pro
         )
       )
       .returning({ userA: friendships.userA });
+    if (deleted.length > 0) {
+      await recordEvent(tx, me.id, target.id, "cancelled");
+    }
+    return deleted;
   });
   if (removed.length === 0) {
     throw new AppError("FRIEND_REQUEST_NOT_FOUND");
@@ -234,6 +255,7 @@ export const acceptFriendRequest = async (userId: string, publicId: string): Pro
     if (updated.length === 0) {
       throw new AppError("FRIEND_REQUEST_NOT_FOUND");
     }
+    await recordEvent(tx, me.id, target.id, "accepted");
   });
   publishAll([{ userId: target.id, event: friendEvent("friends:accepted", await presentListUser(me)) }]);
   return { state: "friends" };
@@ -248,7 +270,7 @@ export const declineFriendRequest = async (userId: string, publicId: string): Pr
   const [userA, userB] = orderedPair(me.id, target.id);
   const removed = await db.transaction(async (tx) => {
     await lockPair(tx, me.id, target.id);
-    return tx
+    const deleted = await tx
       .delete(friendships)
       .where(
         and(
@@ -259,6 +281,10 @@ export const declineFriendRequest = async (userId: string, publicId: string): Pr
         )
       )
       .returning({ userA: friendships.userA });
+    if (deleted.length > 0) {
+      await recordEvent(tx, me.id, target.id, "declined");
+    }
+    return deleted;
   });
   if (removed.length === 0) {
     throw new AppError("FRIEND_REQUEST_NOT_FOUND");
@@ -274,10 +300,14 @@ export const removeFriend = async (userId: string, publicId: string): Promise<vo
   const [userA, userB] = orderedPair(me.id, target.id);
   const removed = await db.transaction(async (tx) => {
     await lockPair(tx, me.id, target.id);
-    return tx
+    const deleted = await tx
       .delete(friendships)
       .where(and(eq(friendships.userA, userA), eq(friendships.userB, userB), eq(friendships.status, "accepted")))
       .returning({ userA: friendships.userA });
+    if (deleted.length > 0) {
+      await recordEvent(tx, me.id, target.id, "removed");
+    }
+    return deleted;
   });
   if (removed.length === 0) {
     throw new AppError("NOT_FRIENDS");
@@ -292,9 +322,60 @@ export const breakRelationsForBlock = async (tx: Tx, blockerId: string, blockedI
   }
   await deletePair(tx, blockerId, blockedId);
   if (existing.status === "accepted") {
+    await recordEvent(tx, blockerId, blockedId, "removed");
     return "accepted";
   }
   return existing.requestedBy === blockerId ? "outgoing" : "incoming";
+};
+
+export const listFriendHistory = async (
+  userId: string,
+  options: { limit?: number; before?: string }
+): Promise<FriendHistory> => {
+  const limit = options.limit ?? FRIEND_HISTORY_PAGE_SIZE;
+  const conditions = [or(eq(friendEvents.actorId, userId), eq(friendEvents.targetId, userId))];
+  if (options.before !== undefined) {
+    conditions.push(lt(friendEvents.createdAt, new Date(options.before)));
+  }
+  const rows = await db
+    .select()
+    .from(friendEvents)
+    .where(and(...conditions))
+    .orderBy(sql`${friendEvents.createdAt} desc`, sql`${friendEvents.id} desc`)
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const otherIds = [...new Set(page.map((row) => (row.actorId === userId ? row.targetId : row.actorId)))];
+  const people =
+    otherIds.length === 0
+      ? []
+      : await db
+          .select()
+          .from(users)
+          .where(and(inArray(users.id, otherIds), isNull(users.deletedAt), isNotNull(users.displayName)));
+  const byId = new Map<string, PublicUser>();
+  await Promise.all(
+    people.map(async (person) => {
+      byId.set(person.id, await presentListUser(person));
+    })
+  );
+  const items = page.flatMap((row) => {
+    const otherId = row.actorId === userId ? row.targetId : row.actorId;
+    const user = byId.get(otherId);
+    if (user === undefined) {
+      return [];
+    }
+    return [
+      {
+        id: row.id,
+        type: row.type,
+        direction: row.actorId === userId ? ("outgoing" as const) : ("incoming" as const),
+        user,
+        createdAt: row.createdAt.toISOString()
+      }
+    ];
+  });
+  const nextBefore = rows.length > limit ? page[page.length - 1]?.createdAt.toISOString() ?? null : null;
+  return { items, nextBefore };
 };
 
 export const listFriends = async (userId: string): Promise<FriendsOverview> => {

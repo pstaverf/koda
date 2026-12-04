@@ -3,7 +3,7 @@ import { chatMessageSchema } from "./chats.js";
 import { isValidTimeZone, WS_SUBSCRIBE_MAX_USERS } from "./constants.js";
 import { presenceStatusSchema, publicUserSchema } from "./profile.js";
 
-export const wsClientMessageTypes = ["auth", "presence:subscribe"] as const;
+export const wsClientMessageTypes = ["auth", "presence:subscribe", "chat:typing"] as const;
 
 export const wsServerEventTypes = [
   "presence:update",
@@ -12,6 +12,7 @@ export const wsServerEventTypes = [
   "friends:accepted",
   "friends:removed",
   "chat:message",
+  "chat:typing",
   "chats:updated"
 ] as const;
 
@@ -44,6 +45,17 @@ export const wsFriendEventPayloadSchema = z.object({
 });
 export type WsFriendEventPayload = z.infer<typeof wsFriendEventPayloadSchema>;
 
+export const wsChatTypingPayloadSchema = z.object({
+  conversationId: z.uuid()
+});
+export type WsChatTypingPayload = z.infer<typeof wsChatTypingPayloadSchema>;
+
+export const wsTypingUpdatePayloadSchema = z.object({
+  conversationId: z.uuid(),
+  user: publicUserSchema
+});
+export type WsTypingUpdatePayload = z.infer<typeof wsTypingUpdatePayloadSchema>;
+
 export const wsChatMessagePayloadSchema = z.object({
   message: chatMessageSchema
 });
@@ -62,7 +74,8 @@ export type WsEnvelope<TType extends string, TPayload> = {
 
 export type WsClientMessage =
   | WsEnvelope<"auth", WsAuthPayload>
-  | WsEnvelope<"presence:subscribe", WsPresenceSubscribePayload>;
+  | WsEnvelope<"presence:subscribe", WsPresenceSubscribePayload>
+  | WsEnvelope<"chat:typing", WsChatTypingPayload>;
 
 export type WsServerEvent =
   | WsEnvelope<"presence:update", WsPresenceUpdatePayload>
@@ -71,4 +84,5 @@ export type WsServerEvent =
   | WsEnvelope<"friends:accepted", WsFriendEventPayload>
   | WsEnvelope<"friends:removed", WsFriendEventPayload>
   | WsEnvelope<"chat:message", WsChatMessagePayload>
+  | WsEnvelope<"chat:typing", WsTypingUpdatePayload>
   | WsEnvelope<"chats:updated", WsChatsUpdatedPayload>;

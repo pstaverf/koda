@@ -1,10 +1,17 @@
 import type { ChatMessage, ChatMessagesPage } from "@koda/shared/chats";
-import { wsChatMessagePayloadSchema, wsEnvelopeSchema, wsFriendEventPayloadSchema, wsPresenceUpdatePayloadSchema } from "@koda/shared/ws";
+import {
+  wsChatMessagePayloadSchema,
+  wsEnvelopeSchema,
+  wsFriendEventPayloadSchema,
+  wsPresenceUpdatePayloadSchema,
+  wsTypingUpdatePayloadSchema
+} from "@koda/shared/ws";
 import { markRead } from "../api/chats.js";
 import { queryClient } from "../lib/queryClient.js";
 import { useChatUiStore } from "../store/chat.js";
 import { useFriendsStore } from "../store/friends.js";
 import { usePresenceStore } from "../store/presence.js";
+import { useTypingStore } from "../store/typing.js";
 
 const parseJson = (raw: string): unknown => {
   try {
@@ -15,6 +22,7 @@ const parseJson = (raw: string): unknown => {
 };
 
 const applyChatMessage = (message: ChatMessage): void => {
+  useTypingStore.getState().stop(message.conversationId, message.author.id);
   const key = ["chat-messages", message.conversationId];
   queryClient.setQueryData<ChatMessagesPage>(key, (current) =>
     current === undefined || current.messages.some((item) => item.id === message.id)
@@ -75,6 +83,13 @@ export const handleServerMessage = (raw: string): void => {
         return;
       }
       applyChatMessage(event.data.message);
+      return;
+    }
+    case "chat:typing": {
+      const event = wsTypingUpdatePayloadSchema.safeParse(payload);
+      if (event.success) {
+        useTypingStore.getState().apply(event.data);
+      }
       return;
     }
     case "chats:updated": {

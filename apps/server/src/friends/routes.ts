@@ -1,4 +1,4 @@
-import { targetUserInput } from "@koda/shared/friends";
+import { friendHistoryQuerySchema, targetUserInput } from "@koda/shared/friends";
 import { publicIdParamsSchema } from "@koda/shared/profile";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { validateInput } from "../lib/errors.js";
@@ -7,6 +7,7 @@ import {
   acceptFriendRequest,
   cancelFriendRequest,
   declineFriendRequest,
+  listFriendHistory,
   listFriends,
   removeFriend,
   sendFriendRequest
@@ -15,6 +16,12 @@ import {
 const readFriends = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
   const overview = await listFriends(requireUserId(request));
   await reply.send({ data: overview });
+};
+
+const readHistory = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const query = validateInput(friendHistoryQuerySchema, request.query);
+  const history = await listFriendHistory(requireUserId(request), query);
+  await reply.send({ data: history });
 };
 
 const createRequest = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
@@ -54,6 +61,7 @@ const deleteFriend = async (request: FastifyRequest, reply: FastifyReply): Promi
 
 export const registerFriendRoutes = async (app: FastifyInstance): Promise<void> => {
   app.get("/friends", { preHandler: authGuard }, readFriends);
+  app.get("/friends/history", { preHandler: authGuard }, readHistory);
   app.post("/friends/requests", { preHandler: authGuard }, createRequest);
   app.delete("/friends/requests/:publicId", { preHandler: authGuard }, cancelRequest);
   app.post("/friends/requests/:publicId/accept", { preHandler: authGuard }, acceptRequest);

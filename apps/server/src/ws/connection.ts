@@ -7,6 +7,7 @@ import { loggableError } from "../lib/errors.js";
 import { authenticateMessage } from "./auth.js";
 import { registerClient, unregisterClient, type WsClient } from "./hub.js";
 import { handlePresenceSubscribe, markConnected, markDisconnected, markHeartbeat } from "./presence.js";
+import { handleChatTyping } from "./typing.js";
 
 const policyViolation = 1008;
 const unsupportedData = 1003;
@@ -94,6 +95,12 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
     }
     if (envelope.data.type === "presence:subscribe") {
       if (!(await handlePresenceSubscribe(current, envelope.data.payload))) {
+        close(unsupportedData, "invalid message");
+      }
+      return;
+    }
+    if (envelope.data.type === "chat:typing") {
+      if (!(await handleChatTyping(current, envelope.data.payload))) {
         close(unsupportedData, "invalid message");
       }
     }
