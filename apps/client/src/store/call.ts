@@ -44,6 +44,24 @@ const constraintsFor = (kind: "voice" | "video"): MediaStreamConstraints => ({
   video: kind === "video" ? { facingMode: "user" } : false
 });
 
+const mediaErrorMessage = (error: unknown): string => {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError") {
+      return "Разрешите доступ к микрофону и камере в настройках браузера, затем повторите звонок";
+    }
+    if (error.name === "NotFoundError") {
+      return "Микрофон или камера не найдены";
+    }
+    if (error.name === "NotReadableError") {
+      return "Микрофон или камера заняты другим приложением";
+    }
+    if (error.name === "SecurityError") {
+      return "Звонки доступны только по HTTPS";
+    }
+  }
+  return error instanceof Error ? error.message : "Не удалось выполнить звонок";
+};
+
 const cleanup = (set: (partial: Partial<CallState>) => void): void => {
   peerConnection?.close();
   peerConnection = null;
@@ -193,7 +211,7 @@ export const useCallStore = create<CallState>()((set, get) => ({
       set({ status: "connecting" });
     } catch (error) {
       cleanup(set);
-      toast.error(error instanceof Error ? error.message : "Не удалось начать звонок");
+      toast.error(mediaErrorMessage(error));
     }
   },
 
@@ -230,7 +248,7 @@ export const useCallStore = create<CallState>()((set, get) => ({
       });
     } catch (error) {
       cleanup(set);
-      toast.error(error instanceof Error ? error.message : "Не удалось принять звонок");
+      toast.error(mediaErrorMessage(error));
     }
   },
 
