@@ -47,9 +47,11 @@ export const friendHistoryItemSchema = z.object({
 });
 export type FriendHistoryItem = z.infer<typeof friendHistoryItemSchema>;
 
+const friendHistoryCursorPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\|[0-9a-fA-F-]{36}$/;
+
 export const friendHistoryQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(FRIEND_HISTORY_PAGE_SIZE).optional(),
-  before: z.iso.datetime({ offset: true }).optional()
+  before: z.string().max(80).regex(friendHistoryCursorPattern, { error: "VALIDATION_FAILED" }).optional()
 });
 export type FriendHistoryQuery = z.infer<typeof friendHistoryQuerySchema>;
 

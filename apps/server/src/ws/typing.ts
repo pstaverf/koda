@@ -1,27 +1,20 @@
 import { CHAT_TYPING_THROTTLE_SECONDS } from "@koda/shared/constants";
-import type { PublicUser } from "@koda/shared/profile";
 import { wsChatTypingPayloadSchema } from "@koda/shared/ws";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { conversationMembers, conversations, users } from "../db/schema.js";
-import { mediaUrl } from "../media/urls.js";
+import { conversationMembers, users } from "../db/schema.js";
+import { presentListUser } from "../friends/service.js";
 import { redis } from "../redis/client.js";
 import { publishToUser, type WsClient } from "./hub.js";
 
 const readRecipients = async (userId: string, conversationId: string): Promise<string[] | null> => {
-  const membership = await db
-    .select({ conversationId: conversations.id })
-    .from(conversationMembers)
-    .innerJoin(conversations, eq(conversations.id, conversationMembers.conversationId))
-    .where(and(eq(conversationMembers.conversationId, conversationId), eq(conversationMembers.userId, userId)))
-    .limit(1);
-  if (membership.length === 0) {
-    return null;
-  }
   const members = await db
     .select({ userId: conversationMembers.userId })
     .from(conversationMembers)
     .where(eq(conversationMembers.conversationId, conversationId));
+  if (!members.some((member) => member.userId === userId)) {
+    return null;
+  }
   return members.map((member) => member.userId).filter((memberId) => memberId !== userId);
 };
 
@@ -33,12 +26,12 @@ export const handleChatTyping = async (client: WsClient, payload: unknown): Prom
     return false;
   }
   const conversationId = parsed.data.conversationId;
-  const allowed = await redis.set(typingKey(conversationId, client.userId), "1", "EX", CHAT_TYPING_THROTTLE_SECONDS, "NX");
-  if (allowed === null) {
-    return true;
-  }
   const recipients = await readRecipients(client.userId, conversationId);
   if (recipients === null || recipients.length === 0) {
+    return true;
+  }
+  const allowed = await redis.set(typingKey(conversationId, client.userId), "1", "EX", CHAT_TYPING_THROTTLE_SECONDS, "NX");
+  if (allowed === null) {
     return true;
   }
   const rows = await db
@@ -50,16 +43,7 @@ export const handleChatTyping = async (client: WsClient, payload: unknown): Prom
   if (author === undefined) {
     return true;
   }
-  const user: PublicUser = {
-    id: author.id,
-    publicId: author.publicId,
-    displayName: author.displayName ?? author.publicId,
-    avatarUrl: mediaUrl(author.avatarKey),
-    bio: null,
-    bannerUrl: null,
-    bannerStyle: null,
-    isAdmin: author.isAdmin
-  };
+  const user = await presentListUser(author);
   for (const recipientId of recipients) {
     publishToUser(recipientId, { type: "chat:typing", payload: { conversationId, user } });
   }

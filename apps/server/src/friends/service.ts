@@ -8,7 +8,7 @@ import type {
 } from "@koda/shared/friends";
 import type { PublicUser } from "@koda/shared/profile";
 import type { WsServerEvent } from "@koda/shared/ws";
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { blocks, friendEvents, friendships, privacySettings, users, type User } from "../db/schema.js";
 import { AppError } from "../lib/errors.js";
@@ -328,6 +328,31 @@ export const breakRelationsForBlock = async (tx: Tx, blockerId: string, blockedI
   return existing.requestedBy === blockerId ? "outgoing" : "incoming";
 };
 
+const presentUsersByIds = async (ids: readonly string[]): Promise<Map<string, PublicUser>> => {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) {
+    return new Map();
+  }
+  const people = await db
+    .select()
+    .from(users)
+    .where(and(inArray(users.id, wanted), isNull(users.deletedAt), isNotNull(users.displayName)));
+  const presented = await Promise.all(people.map(async (person) => [person.id, await presentListUser(person)] as const));
+  return new Map(presented);
+};
+
+const historyCursorColumn = sql<string>`to_char(${friendEvents.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+const cursorCondition = (before: string): SQL | undefined => {
+  const separator = before.lastIndexOf("|");
+  const createdAt = sql`${before.slice(0, separator)}::timestamptz`;
+  const id = before.slice(separator + 1);
+  return or(
+    sql`${friendEvents.createdAt} < ${createdAt}`,
+    and(sql`${friendEvents.createdAt} = ${createdAt}`, lt(friendEvents.id, id))
+  );
+};
+
 export const listFriendHistory = async (
   userId: string,
   options: { limit?: number; before?: string }
@@ -335,32 +360,24 @@ export const listFriendHistory = async (
   const limit = options.limit ?? FRIEND_HISTORY_PAGE_SIZE;
   const conditions = [or(eq(friendEvents.actorId, userId), eq(friendEvents.targetId, userId))];
   if (options.before !== undefined) {
-    conditions.push(lt(friendEvents.createdAt, new Date(options.before)));
+    conditions.push(cursorCondition(options.before));
   }
   const rows = await db
-    .select()
+    .select({
+      id: friendEvents.id,
+      actorId: friendEvents.actorId,
+      targetId: friendEvents.targetId,
+      type: friendEvents.type,
+      cursor: historyCursorColumn
+    })
     .from(friendEvents)
     .where(and(...conditions))
     .orderBy(sql`${friendEvents.createdAt} desc`, sql`${friendEvents.id} desc`)
     .limit(limit + 1);
   const page = rows.slice(0, limit);
-  const otherIds = [...new Set(page.map((row) => (row.actorId === userId ? row.targetId : row.actorId)))];
-  const people =
-    otherIds.length === 0
-      ? []
-      : await db
-          .select()
-          .from(users)
-          .where(and(inArray(users.id, otherIds), isNull(users.deletedAt), isNotNull(users.displayName)));
-  const byId = new Map<string, PublicUser>();
-  await Promise.all(
-    people.map(async (person) => {
-      byId.set(person.id, await presentListUser(person));
-    })
-  );
+  const byId = await presentUsersByIds(page.map((row) => (row.actorId === userId ? row.targetId : row.actorId)));
   const items = page.flatMap((row) => {
-    const otherId = row.actorId === userId ? row.targetId : row.actorId;
-    const user = byId.get(otherId);
+    const user = byId.get(row.actorId === userId ? row.targetId : row.actorId);
     if (user === undefined) {
       return [];
     }
@@ -370,12 +387,12 @@ export const listFriendHistory = async (
         type: row.type,
         direction: row.actorId === userId ? ("outgoing" as const) : ("incoming" as const),
         user,
-        createdAt: row.createdAt.toISOString()
+        createdAt: row.cursor
       }
     ];
   });
-  const nextBefore = rows.length > limit ? page[page.length - 1]?.createdAt.toISOString() ?? null : null;
-  return { items, nextBefore };
+  const last = page[page.length - 1];
+  return { items, nextBefore: rows.length > limit && last !== undefined ? `${last.cursor}|${last.id}` : null };
 };
 
 export const listFriends = async (userId: string): Promise<FriendsOverview> => {
@@ -385,20 +402,7 @@ export const listFriends = async (userId: string): Promise<FriendsOverview> => {
     .from(friendships)
     .where(or(eq(friendships.userA, userId), eq(friendships.userB, userId)))
     .orderBy(sql`${friendships.createdAt} desc`);
-  const otherIds = rows.map((row) => (row.userA === userId ? row.userB : row.userA));
-  const people =
-    otherIds.length === 0
-      ? []
-      : await db
-          .select()
-          .from(users)
-          .where(and(inArray(users.id, otherIds), isNull(users.deletedAt), isNotNull(users.displayName)));
-  const byId = new Map<string, PublicUser>();
-  await Promise.all(
-    people.map(async (person) => {
-      byId.set(person.id, await presentListUser(person));
-    })
-  );
+  const byId = await presentUsersByIds(rows.map((row) => (row.userA === userId ? row.userB : row.userA)));
   const overview: FriendsOverview = { friends: [], incoming: [], outgoing: [], incomingCount: 0 };
   for (const row of rows) {
     const otherId = row.userA === userId ? row.userB : row.userA;

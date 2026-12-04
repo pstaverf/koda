@@ -85,6 +85,7 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
     }
     client = created;
     registerClient(created);
+    send({ type: "auth:ok", payload: { userId: created.userId } });
   };
 
   const route = async (current: WsClient, raw: string): Promise<void> => {

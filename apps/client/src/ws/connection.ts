@@ -53,7 +53,7 @@ export const notifyTyping = (conversationId: string): void => {
     return;
   }
   const current = socket;
-  if (current === null || current.readyState !== WebSocket.OPEN) {
+  if (current === null || current.readyState !== WebSocket.OPEN || !useWsStore.getState().authenticated) {
     return;
   }
   typingSentAt.set(conversationId, now);

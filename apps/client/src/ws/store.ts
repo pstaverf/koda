@@ -5,8 +5,10 @@ export type WsStatus = "idle" | "connecting" | "open" | "closed";
 
 type WsState = {
   status: WsStatus;
+  authenticated: boolean;
   watchedUserIds: readonly string[];
   setStatus: (status: WsStatus) => void;
+  setAuthenticated: (authenticated: boolean) => void;
   watch: (userIds: readonly string[]) => void;
 };
 
@@ -15,8 +17,10 @@ const sameIds = (left: readonly string[], right: readonly string[]): boolean =>
 
 export const useWsStore = create<WsState>()((set, get) => ({
   status: "idle",
+  authenticated: false,
   watchedUserIds: [],
-  setStatus: (status) => set({ status }),
+  setStatus: (status) => set({ status, authenticated: false }),
+  setAuthenticated: (authenticated) => set({ authenticated }),
   watch: (userIds) => {
     const next = Array.from(new Set(userIds)).slice(0, WS_SUBSCRIBE_MAX_USERS);
     if (sameIds(next, get().watchedUserIds)) {

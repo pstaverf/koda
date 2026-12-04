@@ -4,12 +4,8 @@ import type { WsTypingUpdatePayload } from "@koda/shared/ws";
 import { create } from "zustand";
 import { onSignOut } from "../api/http.js";
 
-export type TypingEntry = {
-  user: PublicUser;
-};
-
 type TypingState = {
-  byConversation: Record<string, TypingEntry[]>;
+  byConversation: Record<string, PublicUser[]>;
   apply: (update: WsTypingUpdatePayload) => void;
   stop: (conversationId: string, userId: string) => void;
   clear: () => void;
@@ -28,16 +24,17 @@ const clearTimers = (): void => {
 
 export const useTypingStore = create<TypingState>()((set, get) => {
   const stop = (conversationId: string, userId: string): void => {
-    const timer = timers.get(timerKey(conversationId, userId));
+    const key = timerKey(conversationId, userId);
+    const timer = timers.get(key);
     if (timer !== undefined) {
       clearTimeout(timer);
-      timers.delete(timerKey(conversationId, userId));
+      timers.delete(key);
     }
     const entries = get().byConversation[conversationId];
     if (entries === undefined) {
       return;
     }
-    const next = entries.filter((entry) => entry.user.id !== userId);
+    const next = entries.filter((entry) => entry.id !== userId);
     const byConversation = { ...get().byConversation };
     if (next.length === 0) {
       delete byConversation[conversationId];
@@ -63,11 +60,10 @@ export const useTypingStore = create<TypingState>()((set, get) => {
         }, CHAT_TYPING_TTL_MS)
       );
       const entries = get().byConversation[update.conversationId] ?? [];
-      const withoutUser = entries.filter((entry) => entry.user.id !== update.user.id);
       set({
         byConversation: {
           ...get().byConversation,
-          [update.conversationId]: [{ user: update.user }, ...withoutUser]
+          [update.conversationId]: [update.user, ...entries.filter((entry) => entry.id !== update.user.id)]
         }
       });
     },

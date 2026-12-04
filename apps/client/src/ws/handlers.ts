@@ -12,6 +12,7 @@ import { useChatUiStore } from "../store/chat.js";
 import { useFriendsStore } from "../store/friends.js";
 import { usePresenceStore } from "../store/presence.js";
 import { useTypingStore } from "../store/typing.js";
+import { useWsStore } from "./store.js";
 
 const parseJson = (raw: string): unknown => {
   try {
@@ -42,6 +43,10 @@ export const handleServerMessage = (raw: string): void => {
   }
   const { type, payload } = envelope.data;
   switch (type) {
+    case "auth:ok": {
+      useWsStore.getState().setAuthenticated(true);
+      return;
+    }
     case "presence:update": {
       const update = wsPresenceUpdatePayloadSchema.safeParse(payload);
       if (update.success) {

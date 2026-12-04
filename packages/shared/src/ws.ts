@@ -6,6 +6,7 @@ import { presenceStatusSchema, publicUserSchema } from "./profile.js";
 export const wsClientMessageTypes = ["auth", "presence:subscribe", "chat:typing"] as const;
 
 export const wsServerEventTypes = [
+  "auth:ok",
   "presence:update",
   "friends:request_received",
   "friends:request_cancelled",
@@ -32,6 +33,11 @@ export const wsPresenceSubscribePayloadSchema = z.object({
   userIds: z.array(z.uuid()).max(WS_SUBSCRIBE_MAX_USERS)
 });
 export type WsPresenceSubscribePayload = z.infer<typeof wsPresenceSubscribePayloadSchema>;
+
+export const wsAuthOkPayloadSchema = z.object({
+  userId: z.uuid()
+});
+export type WsAuthOkPayload = z.infer<typeof wsAuthOkPayloadSchema>;
 
 export const wsPresenceUpdatePayloadSchema = z.object({
   userId: z.uuid(),
@@ -78,6 +84,7 @@ export type WsClientMessage =
   | WsEnvelope<"chat:typing", WsChatTypingPayload>;
 
 export type WsServerEvent =
+  | WsEnvelope<"auth:ok", WsAuthOkPayload>
   | WsEnvelope<"presence:update", WsPresenceUpdatePayload>
   | WsEnvelope<"friends:request_received", WsFriendEventPayload>
   | WsEnvelope<"friends:request_cancelled", WsFriendEventPayload>

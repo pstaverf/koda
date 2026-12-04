@@ -1,4 +1,5 @@
-import type { FriendHistory, FriendHistoryItem, FriendsOverview } from "@koda/shared/friends";
+import type { FriendHistoryItem, FriendsOverview } from "@koda/shared/friends";
+import type { PublicUser } from "@koda/shared/profile";
 import { useMutation } from "@tanstack/react-query";
 import { Check, Clock, History, MessageCircle, UserMinus, UserPlus, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -26,6 +27,11 @@ import { toast } from "../store/toasts.js";
 
 type Tab = "friends" | "requests" | "history";
 
+type HistoryPage = {
+  items: FriendHistoryItem[];
+  nextBefore: string | null;
+};
+
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" });
 const historyDateFormat = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric",
@@ -37,17 +43,41 @@ const historyDateFormat = new Intl.DateTimeFormat("ru-RU", {
 const failureCode = (failure: Error): ClientErrorCode =>
   failure instanceof ApiError ? failure.code : "UNKNOWN_ERROR";
 
+const failText = (failure: unknown): string =>
+  errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR");
+
 const PresenceLine = ({ userId }: { userId: string }) => {
   const entry = usePresenceStore((state) => state.byUserId[userId]);
   const online = entry?.status === "online";
-  const text = online ? strings.user.online : entry?.lastSeenText ?? strings.user.offline;
   return (
     <span className="friends-presence friends-presence-sm">
       <span className={["status-dot", online ? "is-online" : null].filter(Boolean).join(" ")} />
-      {text}
+      {online ? strings.user.online : entry?.lastSeenText ?? strings.user.offline}
     </span>
   );
 };
+
+type PersonRowProps = {
+  user: PublicUser;
+  meta: string;
+  onOpen: () => void;
+  actions?: ReactNode;
+  withPresence?: boolean;
+};
+
+const PersonRow = ({ user, meta, onOpen, actions, withPresence = true }: PersonRowProps) => (
+  <li className="friends-row">
+    <button type="button" className="friends-person" onClick={onOpen}>
+      <Avatar name={user.displayName} publicId={user.publicId} url={user.avatarUrl} size={44} />
+      <span className="friends-person-text">
+        <span className="friends-name">{user.displayName}</span>
+        <span className="friends-meta">{meta}</span>
+        {withPresence ? <PresenceLine userId={user.id} /> : null}
+      </span>
+    </button>
+    {actions === undefined ? null : <div className="friends-actions">{actions}</div>}
+  </li>
+);
 
 type ActionInput = {
   run: () => Promise<unknown>;
@@ -60,18 +90,16 @@ export const Friends = () => {
   const load = useFriendsStore((state) => state.load);
   const [tab, setTab] = useState<Tab>("friends");
   const [publicId, setPublicId] = useState("");
-  const [history, setHistory] = useState<FriendHistory | null>(null);
-  const [olderHistory, setOlderHistory] = useState<FriendHistoryItem[]>([]);
+  const [history, setHistory] = useState<HistoryPage>({ items: [], nextBefore: null });
   const [loadingMore, setLoadingMore] = useState(false);
 
   const reloadHistory = async (): Promise<void> => {
     const page = await fetchFriendHistory();
-    setHistory(page);
-    setOlderHistory([]);
+    setHistory({ items: page.items, nextBefore: page.nextBefore });
   };
 
   useEffect(() => {
-    void load().catch((failure: Error) => toast.error(errorText(failureCode(failure))));
+    void load().catch((failure: Error) => toast.error(failText(failure)));
     void reloadHistory().catch(() => undefined);
   }, [load]);
 
@@ -86,80 +114,60 @@ export const Friends = () => {
       toast.success(input.message);
       await reload();
     },
-    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+    onError: (failure: Error) => toast.error(failText(failure))
+  });
+
+  const addFriend = useMutation({
+    mutationFn: (id: string) => sendFriendRequest(id),
+    onSuccess: async () => {
+      setPublicId("");
+      toast.success(strings.friends.requestSent);
+      await reload();
+    },
+    onError: (failure: Error) => toast.error(failText(failure))
   });
 
   const openChat = useMutation({
     mutationFn: (id: string) => openDm(id),
     onSuccess: (conversation) => navigate(`${paths.chats}?c=${encodeURIComponent(conversation.id)}`),
-    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+    onError: (failure: Error) => toast.error(failText(failure))
   });
 
-  const submitRequest = (): void => {
-    const id = publicId.trim();
-    if (id.length < 2) {
-      return;
-    }
-    action.mutate({
-      run: () => sendFriendRequest(id),
-      message: strings.friends.requestSent
-    });
-    setPublicId("");
-  };
-
   const loadMore = async (): Promise<void> => {
-    if (history?.nextBefore === null || history?.nextBefore === undefined || loadingMore) {
+    if (history.nextBefore === null || loadingMore) {
       return;
     }
     setLoadingMore(true);
     try {
       const page = await fetchFriendHistory(history.nextBefore);
-      setOlderHistory((current) => [...current, ...page.items]);
-      setHistory({ items: history.items, nextBefore: page.nextBefore });
+      setHistory((current) => ({ items: [...current.items, ...page.items], nextBefore: page.nextBefore }));
     } catch (failure) {
-      toast.error(errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR"));
+      toast.error(failText(failure));
     } finally {
       setLoadingMore(false);
     }
   };
 
-  const historyItems = [...(history?.items ?? []), ...olderHistory];
-  const requestCount = overview?.incomingCount ?? 0;
+  const openProfile = (user: PublicUser): void => {
+    void navigate(paths.profileUser.replace(":publicId", encodeURIComponent(user.publicId)));
+  };
 
-  const rows = (data: FriendsOverview | null): ReactNode => {
-    if (data === null) {
-      return (
-        <div className="friends-loading">
-          <Spinner size={22} label={strings.common.loading} />
-        </div>
-      );
+  const runAction = (run: () => Promise<unknown>, message: string): void => action.mutate({ run, message });
+
+  const friendsList = (data: FriendsOverview): ReactNode => {
+    if (data.friends.length === 0) {
+      return <p className="chat-section-empty">{strings.friends.emptyFriends}</p>;
     }
-    if (tab === "friends") {
-      if (data.friends.length === 0) {
-        return <p className="chat-section-empty">{strings.friends.emptyFriends}</p>;
-      }
-      return (
-        <ul className="friends-list">
-          {data.friends.map((item) => (
-            <li key={item.user.id} className="friends-row">
-              <button
-                type="button"
-                className="friends-person"
-                onClick={() => navigate(paths.profileUser.replace(":publicId", encodeURIComponent(item.user.publicId)))}
-              >
-                <Avatar
-                  name={item.user.displayName}
-                  publicId={item.user.publicId}
-                  url={item.user.avatarUrl}
-                  size={44}
-                />
-                <span className="friends-person-text">
-                  <span className="friends-name">{item.user.displayName}</span>
-                  <span className="friends-meta">{strings.friends.since(dateFormat.format(new Date(item.friendsSince)))}</span>
-                  <PresenceLine userId={item.user.id} />
-                </span>
-              </button>
-              <div className="friends-actions">
+    return (
+      <ul className="friends-list">
+        {data.friends.map((item) => (
+          <PersonRow
+            key={item.user.id}
+            user={item.user}
+            meta={strings.friends.since(dateFormat.format(new Date(item.friendsSince)))}
+            onOpen={() => openProfile(item.user)}
+            actions={
+              <>
                 <GlassButton
                   size="sm"
                   icon={MessageCircle}
@@ -172,133 +180,89 @@ export const Friends = () => {
                   size="sm"
                   variant="ghost"
                   icon={UserMinus}
-                  onClick={() =>
-                    action.mutate({
-                      run: () => removeFriend(item.user.publicId),
-                      message: strings.friends.removed
-                    })
-                  }
+                  onClick={() => runAction(() => removeFriend(item.user.publicId), strings.friends.removed)}
                 >
                   {strings.friends.remove}
                 </GlassButton>
-              </div>
-            </li>
+              </>
+            }
+          />
+        ))}
+      </ul>
+    );
+  };
+
+  const requestSection = (
+    title: string,
+    items: FriendsOverview["incoming"],
+    empty: string,
+    renderActions: (item: FriendsOverview["incoming"][number]) => ReactNode
+  ): ReactNode => (
+    <div className="friends-section">
+      <h3 className="friends-section-title">{title}</h3>
+      {items.length === 0 ? (
+        <p className="chat-section-empty">{empty}</p>
+      ) : (
+        <ul className="friends-list">
+          {items.map((item) => (
+            <PersonRow
+              key={item.user.id}
+              user={item.user}
+              meta={item.user.publicId}
+              onOpen={() => openProfile(item.user)}
+              actions={renderActions(item)}
+            />
           ))}
         </ul>
-      );
-    }
-    if (tab === "requests") {
-      return (
+      )}
+    </div>
+  );
+
+  const requestsTab = (data: FriendsOverview): ReactNode => (
+    <>
+      {requestSection(strings.friends.incoming, data.incoming, strings.friends.emptyIncoming, (item) => (
         <>
-          <div className="friends-section">
-            <h3 className="friends-section-title">{strings.friends.incoming}</h3>
-            {data.incoming.length === 0 ? (
-              <p className="chat-section-empty">{strings.friends.emptyIncoming}</p>
-            ) : (
-              <ul className="friends-list">
-                {data.incoming.map((item) => (
-                  <li key={item.user.id} className="friends-row">
-                    <button
-                      type="button"
-                      className="friends-person"
-                      onClick={() => navigate(paths.profileUser.replace(":publicId", encodeURIComponent(item.user.publicId)))}
-                    >
-                      <Avatar name={item.user.displayName} publicId={item.user.publicId} url={item.user.avatarUrl} size={44} />
-                      <span className="friends-person-text">
-                        <span className="friends-name">{item.user.displayName}</span>
-                        <span className="friends-meta">{item.user.publicId}</span>
-                        <PresenceLine userId={item.user.id} />
-                      </span>
-                    </button>
-                    <div className="friends-actions">
-                      <GlassButton
-                        size="sm"
-                        variant="primary"
-                        icon={Check}
-                        onClick={() =>
-                          action.mutate({
-                            run: () => acceptFriendRequest(item.user.publicId),
-                            message: strings.friends.accepted
-                          })
-                        }
-                      >
-                        {strings.friends.accept}
-                      </GlassButton>
-                      <GlassButton
-                        size="sm"
-                        variant="ghost"
-                        icon={X}
-                        onClick={() =>
-                          action.mutate({
-                            run: () => declineFriendRequest(item.user.publicId),
-                            message: strings.friends.declined
-                          })
-                        }
-                      >
-                        {strings.friends.decline}
-                      </GlassButton>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="friends-section">
-            <h3 className="friends-section-title">{strings.friends.outgoing}</h3>
-            {data.outgoing.length === 0 ? (
-              <p className="chat-section-empty">{strings.friends.emptyOutgoing}</p>
-            ) : (
-              <ul className="friends-list">
-                {data.outgoing.map((item) => (
-                  <li key={item.user.id} className="friends-row">
-                    <button
-                      type="button"
-                      className="friends-person"
-                      onClick={() => navigate(paths.profileUser.replace(":publicId", encodeURIComponent(item.user.publicId)))}
-                    >
-                      <Avatar name={item.user.displayName} publicId={item.user.publicId} url={item.user.avatarUrl} size={44} />
-                      <span className="friends-person-text">
-                        <span className="friends-name">{item.user.displayName}</span>
-                        <span className="friends-meta">{item.user.publicId}</span>
-                        <PresenceLine userId={item.user.id} />
-                      </span>
-                    </button>
-                    <div className="friends-actions">
-                      <GlassButton
-                        size="sm"
-                        variant="ghost"
-                        icon={X}
-                        onClick={() =>
-                          action.mutate({
-                            run: () => cancelFriendRequest(item.user.publicId),
-                            message: strings.friends.cancelled
-                          })
-                        }
-                      >
-                        {strings.friends.cancel}
-                      </GlassButton>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <GlassButton
+            size="sm"
+            variant="primary"
+            icon={Check}
+            onClick={() => runAction(() => acceptFriendRequest(item.user.publicId), strings.friends.accepted)}
+          >
+            {strings.friends.accept}
+          </GlassButton>
+          <GlassButton
+            size="sm"
+            variant="ghost"
+            icon={X}
+            onClick={() => runAction(() => declineFriendRequest(item.user.publicId), strings.friends.declined)}
+          >
+            {strings.friends.decline}
+          </GlassButton>
         </>
-      );
-    }
-    if (historyItems.length === 0) {
+      ))}
+      {requestSection(strings.friends.outgoing, data.outgoing, strings.friends.emptyOutgoing, (item) => (
+        <GlassButton
+          size="sm"
+          variant="ghost"
+          icon={X}
+          onClick={() => runAction(() => cancelFriendRequest(item.user.publicId), strings.friends.cancelled)}
+        >
+          {strings.friends.cancel}
+        </GlassButton>
+      ))}
+    </>
+  );
+
+  const historyTab = (): ReactNode => {
+    if (history.items.length === 0) {
       return <p className="chat-section-empty">{strings.friends.emptyHistory}</p>;
     }
     return (
       <>
         <ul className="friends-list">
-          {historyItems.map((item) => (
+          {history.items.map((item) => (
             <li key={item.id} className="friends-row">
-              <button
-                type="button"
-                className="friends-person"
-                onClick={() => navigate(paths.profileUser.replace(":publicId", encodeURIComponent(item.user.publicId)))}
-              >
+              <button type="button" className="friends-person" onClick={() => openProfile(item.user)}>
                 <Avatar name={item.user.displayName} publicId={item.user.publicId} url={item.user.avatarUrl} size={40} />
                 <span className="friends-person-text">
                   <span className="friends-name">{item.user.displayName}</span>
@@ -311,7 +275,7 @@ export const Friends = () => {
             </li>
           ))}
         </ul>
-        {history?.nextBefore === null || history?.nextBefore === undefined ? null : (
+        {history.nextBefore === null ? null : (
           <GlassButton variant="ghost" loading={loadingMore} onClick={() => void loadMore()}>
             {strings.friends.loadMore}
           </GlassButton>
@@ -319,6 +283,29 @@ export const Friends = () => {
       </>
     );
   };
+
+  const content = (): ReactNode => {
+    if (overview === null) {
+      return (
+        <div className="friends-loading">
+          <Spinner size={22} label={strings.common.loading} />
+        </div>
+      );
+    }
+    if (tab === "friends") {
+      return friendsList(overview);
+    }
+    if (tab === "requests") {
+      return requestsTab(overview);
+    }
+    return historyTab();
+  };
+
+  const tabs: { id: Tab; label: string; icon: typeof UserPlus; badge?: number }[] = [
+    { id: "friends", label: strings.friends.tabs.friends, icon: UserPlus },
+    { id: "requests", label: strings.friends.tabs.requests, icon: Clock, badge: overview?.incomingCount ?? 0 },
+    { id: "history", label: strings.friends.tabs.history, icon: History }
+  ];
 
   return (
     <div className="page friends-page">
@@ -337,7 +324,10 @@ export const Friends = () => {
           className="friends-add-form"
           onSubmit={(event) => {
             event.preventDefault();
-            submitRequest();
+            const id = publicId.trim();
+            if (id.length >= 2) {
+              addFriend.mutate(id);
+            }
           }}
         >
           <GlassInput
@@ -351,7 +341,7 @@ export const Friends = () => {
             type="submit"
             variant="primary"
             icon={UserPlus}
-            loading={action.isPending}
+            loading={addFriend.isPending}
             disabled={publicId.trim().length < 2}
           >
             {strings.friends.add}
@@ -360,40 +350,26 @@ export const Friends = () => {
       </GlassPanel>
 
       <div className="friends-tabs" role="tablist" aria-label={strings.friends.title}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "friends"}
-          className={["friends-tab", tab === "friends" ? "is-active" : null].filter(Boolean).join(" ")}
-          onClick={() => setTab("friends")}
-        >
-          <UserPlus size={16} aria-hidden="true" />
-          {strings.friends.tabs.friends}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "requests"}
-          className={["friends-tab", tab === "requests" ? "is-active" : null].filter(Boolean).join(" ")}
-          onClick={() => setTab("requests")}
-        >
-          <Clock size={16} aria-hidden="true" />
-          {strings.friends.tabs.requests}
-          {requestCount > 0 ? <span className="friends-badge">{requestCount}</span> : null}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "history"}
-          className={["friends-tab", tab === "history" ? "is-active" : null].filter(Boolean).join(" ")}
-          onClick={() => setTab("history")}
-        >
-          <History size={16} aria-hidden="true" />
-          {strings.friends.tabs.history}
-        </button>
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              className={["friends-tab", tab === item.id ? "is-active" : null].filter(Boolean).join(" ")}
+              onClick={() => setTab(item.id)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {item.label}
+              {(item.badge ?? 0) > 0 ? <span className="friends-badge">{item.badge}</span> : null}
+            </button>
+          );
+        })}
       </div>
 
-      <GlassPanel className="friends-panel">{rows(overview)}</GlassPanel>
+      <GlassPanel className="friends-panel">{content()}</GlassPanel>
     </div>
   );
 };
