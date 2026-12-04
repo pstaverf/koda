@@ -15,6 +15,27 @@
       "when": 1796295632119,
       "tag": "0001_productive_madelyne_pryor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796320000000,
+      "tag": "0002_admin_news_totp",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796325000000,
+      "tag": "0003_voice_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796340000000,
+      "tag": "0004_oauth_accounts",
+      "breakpoints": true
     }
   ]
 }

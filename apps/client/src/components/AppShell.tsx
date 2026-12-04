@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Outlet, useLocation } from "react-router";
 import { startRealtime, stopRealtime } from "../ws/connection.js";
 import { BottomNav } from "./BottomNav.js";
+import { NewsPrompt } from "./NewsPrompt.js";
 import { Sidebar } from "./Sidebar.js";
 
 export const AppShell = () => {
@@ -21,6 +22,7 @@ export const AppShell = () => {
       <main className="shell-main">
         <Outlet />
       </main>
+      <NewsPrompt />
       <BottomNav />
     </div>
   );

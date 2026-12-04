@@ -8,6 +8,7 @@ import "./styles/screens.css";
 import "./styles/app.css";
 import "./styles/chat.css";
 import "./styles/animations.css";
+import "./styles/upgrades.css";
 
 const container = document.getElementById("root");
 

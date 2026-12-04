@@ -8,7 +8,7 @@ import { env } from "../env.js";
 import { AppError } from "../lib/errors.js";
 import { sha256Hex } from "../lib/hash.js";
 import { createAccessToken, createRefreshToken } from "../lib/tokens.js";
-import { presignedGetUrlOrNull } from "../media/storage.js";
+import { mediaUrl } from "../media/urls.js";
 import { redis } from "../redis/client.js";
 
 export type CreatedSession = {
@@ -96,13 +96,12 @@ export const buildCurrentUser = (user: User, avatarUrl: string | null, bannerUrl
   avatarUrl,
   bannerUrl,
   bannerStyle: user.bannerStyle ?? null,
+  isAdmin: user.isAdmin,
   createdAt: user.createdAt.toISOString()
 });
 
 export const presentCurrentUser = async (user: User): Promise<CurrentUser> => {
-  const avatarUrl = await presignedGetUrlOrNull(user.avatarKey);
-  const bannerUrl = await presignedGetUrlOrNull(user.bannerKey);
-  return buildCurrentUser(user, avatarUrl, bannerUrl);
+  return buildCurrentUser(user, mediaUrl(user.avatarKey), mediaUrl(user.bannerKey));
 };
 
 export const buildAuthSession = async (user: User, accessToken: string): Promise<AuthSession> => ({

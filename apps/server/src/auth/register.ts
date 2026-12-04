@@ -64,7 +64,7 @@ export const findUserIdByEmail = async (email: string): Promise<string | null> =
   return row === undefined ? null : row.id;
 };
 
-export const createAccount = async (email: string, passwordHash: string): Promise<User> => {
+export const createAccount = async (email: string, passwordHash: string, displayName: string | null = null): Promise<User> => {
   try {
     return await db.transaction(async (tx) => {
       const publicId = await createUniquePublicId(async (candidate) => {
@@ -73,7 +73,7 @@ export const createAccount = async (email: string, passwordHash: string): Promis
       });
       const inserted = await tx
         .insert(users)
-        .values({ publicId, email, passwordHash, emailVerifiedAt: new Date() })
+        .values({ publicId, email, passwordHash, displayName, emailVerifiedAt: new Date() })
         .returning();
       const created = inserted[0];
       if (created === undefined) {

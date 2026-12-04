@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -34,6 +35,9 @@ export const users = pgTable(
     avatarKey: text("avatar_key"),
     bannerKey: text("banner_key"),
     bannerStyle: jsonb("banner_style").$type<BannerStyle>(),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    totpSecret: text("totp_secret"),
+    totpEnabledAt: timestamp("totp_enabled_at", { withTimezone: true }),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp("deleted_at", { withTimezone: true })
@@ -41,6 +45,23 @@ export const users = pgTable(
   (table) => [
     uniqueIndex("users_public_id_unique").on(table.publicId),
     uniqueIndex("users_email_unique").on(table.email)
+  ]
+);
+
+export const oauthAccounts = pgTable(
+  "oauth_accounts",
+  {
+    provider: text("provider").notNull(),
+    providerUserId: text("provider_user_id").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    email: varchar("email", { length: 254 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("oauth_accounts_provider_user_unique").on(table.provider, table.providerUserId),
+    index("oauth_accounts_user_index").on(table.userId)
   ]
 );
 
@@ -204,14 +225,18 @@ export const messages = pgTable(
     authorId: uuid("author_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("text"),
     body: varchar("body", { length: 4000 }).notNull(),
+    audioKey: text("audio_key"),
+    audioDurationMs: integer("audio_duration_ms"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true })
   },
   (table) => [
     index("messages_conversation_created_index").on(table.conversationId, table.createdAt),
-    index("messages_author_id_index").on(table.authorId)
+    index("messages_author_id_index").on(table.authorId),
+    check("messages_kind_check", sql`${table.kind} in ('text', 'voice')`)
   ]
 );
 

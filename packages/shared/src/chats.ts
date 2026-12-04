@@ -6,6 +6,9 @@ export const CHAT_SPACE_NAME_MAX_LENGTH = 48;
 export const CHAT_CHANNEL_NAME_MAX_LENGTH = 32;
 export const CHAT_TOPIC_MAX_LENGTH = 160;
 export const CHAT_MESSAGES_PAGE_SIZE = 80;
+export const NEWS_CHANNEL_NAME = "Koda News";
+export const CHAT_VOICE_MAX_SECONDS = 300;
+export const CHAT_VOICE_MAX_BYTES = 8 * 1024 * 1024;
 
 export const spaceNameSchema = z
   .string()
@@ -34,8 +37,29 @@ export type CreateChannelInput = z.infer<typeof createChannelInput>;
 export const createDmInput = z.object({ publicId: publicIdSchema });
 export type CreateDmInput = z.infer<typeof createDmInput>;
 
-export const sendMessageInput = z.object({ body: messageBodySchema });
+export const sendMessageInput = z
+  .object({
+    body: messageBodySchema.optional(),
+    audioKey: z.string().min(8).max(240).optional(),
+    audioDurationMs: z.coerce.number().int().min(200).max(CHAT_VOICE_MAX_SECONDS * 1000).optional()
+  })
+  .refine(
+    (value) => (value.body !== undefined && value.body.length > 0) || value.audioKey !== undefined,
+    { error: "CHAT_MESSAGE_EMPTY" }
+  )
+  .refine((value) => value.audioKey === undefined || value.audioDurationMs !== undefined, {
+    error: "VALIDATION_FAILED"
+  });
 export type SendMessageInput = z.infer<typeof sendMessageInput>;
+
+export const chatMessageKindSchema = z.enum(["text", "voice"]);
+export type ChatMessageKind = z.infer<typeof chatMessageKindSchema>;
+
+export const voiceUploadResultSchema = z.object({
+  audioKey: z.string(),
+  audioUrl: z.string()
+});
+export type VoiceUploadResult = z.infer<typeof voiceUploadResultSchema>;
 
 export const joinSpaceInput = z.object({
   inviteCode: z.string().trim().min(4, { error: "CHAT_INVITE_INVALID" }).max(24, { error: "CHAT_INVITE_INVALID" })
@@ -66,7 +90,10 @@ export const chatMessageSchema = z.object({
   id: z.uuid(),
   conversationId: z.uuid(),
   author: publicUserSchema,
+  kind: chatMessageKindSchema,
   body: z.string(),
+  audioUrl: z.string().nullable(),
+  audioDurationMs: z.number().int().nullable(),
   createdAt: z.string()
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
@@ -96,9 +123,15 @@ export const chatDmSchema = z.object({
 });
 export type ChatDm = z.infer<typeof chatDmSchema>;
 
+export const newsChannelSchema = chatChannelSchema.extend({
+  subscribed: z.boolean()
+});
+export type NewsChannel = z.infer<typeof newsChannelSchema>;
+
 export const chatsOverviewSchema = z.object({
   spaces: z.array(chatSpaceSchema),
-  dms: z.array(chatDmSchema)
+  dms: z.array(chatDmSchema),
+  news: newsChannelSchema.nullable()
 });
 export type ChatsOverview = z.infer<typeof chatsOverviewSchema>;
 
@@ -129,3 +162,9 @@ export const chatSearchResultSchema = z.object({
   hits: z.array(chatSearchHitSchema)
 });
 export type ChatSearchResult = z.infer<typeof chatSearchResultSchema>;
+
+export const newsSubscribeResultSchema = z.object({
+  conversationId: z.uuid(),
+  subscribed: z.boolean()
+});
+export type NewsSubscribeResult = z.infer<typeof newsSubscribeResultSchema>;

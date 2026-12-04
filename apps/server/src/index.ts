@@ -1,5 +1,6 @@
 import type { ScheduledTask } from "node-cron";
 import { buildApp } from "./app.js";
+import { runBootstrap } from "./bootstrap/seed.js";
 import { closeDatabase, pingDatabase } from "./db/client.js";
 import { env } from "./env.js";
 import { startCleanupJob } from "./jobs/cleanup.js";
@@ -38,6 +39,7 @@ const start = async (): Promise<void> => {
   await pingDatabase();
   await pingRedis();
   await startHub({ onUserEvent: handleUserEvent, onPresenceChanged: broadcastPresenceChange });
+  await runBootstrap(app.log);
   await app.listen({ host: env.host, port: env.port });
   cleanupTask = startCleanupJob(app.log);
   process.on("SIGINT", () => {

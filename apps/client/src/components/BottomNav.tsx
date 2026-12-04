@@ -1,16 +1,16 @@
-import { MessageCircle, Settings, UserRound, Users } from "lucide-react";
 import { useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { paths } from "../routes.js";
 import { strings } from "../strings.js";
+import { NavIcon } from "./NavIcons.js";
 
 const items = [
-  { to: paths.chats, label: strings.nav.chats, icon: MessageCircle },
-  { to: paths.profile, label: strings.nav.profile, icon: UserRound },
-  { to: paths.friends, label: strings.nav.friends, icon: Users },
-  { to: paths.settings, label: strings.nav.settings, icon: Settings }
-];
+  { to: paths.chats, label: strings.nav.chats, icon: "chats" },
+  { to: paths.profile, label: strings.nav.profile, icon: "profile" },
+  { to: paths.friends, label: strings.nav.friends, icon: "friends" },
+  { to: paths.settings, label: strings.nav.settings, icon: "settings" }
+] as const;
 
 const NAV_PADDING = 6;
 const DRAG_THRESHOLD = 5;
@@ -173,7 +173,7 @@ export const BottomNav = () => {
             }}
           >
             <span className="nav-item-icon">
-              <item.icon size={23} strokeWidth={1.8} fill={active ? "currentColor" : "none"} aria-hidden="true" />
+              <NavIcon kind={item.icon} active={active || highlighted} />
             </span>
             <span className="nav-item-label">{item.label}</span>
           </button>

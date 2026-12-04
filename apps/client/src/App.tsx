@@ -10,12 +10,14 @@ import { router } from "./router.js";
 import { applyAppearance, useAppearanceStore } from "./store/appearance.js";
 
 export const App = () => {
+  const theme = useAppearanceStore((state) => state.theme);
   const transparency = useAppearanceStore((state) => state.transparency);
   const motion = useAppearanceStore((state) => state.motion);
+  const textScale = useAppearanceStore((state) => state.textScale);
 
   useEffect(() => {
-    applyAppearance(transparency, motion);
-  }, [transparency, motion]);
+    applyAppearance(theme, transparency, motion, textScale);
+  }, [theme, transparency, motion, textScale]);
 
   useEffect(() => {
     void restoreSession();

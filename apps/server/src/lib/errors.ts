@@ -57,7 +57,15 @@ export const errorStatus: Record<ErrorCode, number> = {
   CHAT_MESSAGE_TOO_LONG: 400,
   CHAT_INVITE_INVALID: 404,
   CHAT_DM_SELF: 400,
-  CHAT_SEARCH_TOO_SHORT: 400
+  CHAT_SEARCH_TOO_SHORT: 400,
+  TWO_FACTOR_INVALID: 401,
+  TWO_FACTOR_REQUIRED: 401,
+  TWO_FACTOR_ALREADY_ENABLED: 409,
+  TWO_FACTOR_NOT_ENABLED: 409,
+  TWO_FACTOR_SETUP_REQUIRED: 409,
+  OAUTH_UNAVAILABLE: 404,
+  OAUTH_STATE_INVALID: 400,
+  OAUTH_FAILED: 400
 };
 
 export const englishMessage = (code: ErrorCode): string => code.toLowerCase().replaceAll("_", " ");

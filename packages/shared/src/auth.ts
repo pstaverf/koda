@@ -124,3 +124,45 @@ export type AuthSession = {
   accessToken: string;
   user: CurrentUser;
 };
+
+export type TwoFactorChallenge = {
+  twoFactorRequired: true;
+  ticket: string;
+};
+
+export type LoginResponse = AuthSession | TwoFactorChallenge;
+
+export const isTwoFactorChallenge = (value: LoginResponse): value is TwoFactorChallenge =>
+  "twoFactorRequired" in value && value.twoFactorRequired === true;
+
+export const twoFactorCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, { error: "TWO_FACTOR_INVALID" });
+
+export const twoFactorLoginInput = z.object({
+  ticket: z.string().min(16, { error: "TWO_FACTOR_INVALID" }).max(512, { error: "TWO_FACTOR_INVALID" }),
+  code: twoFactorCodeSchema
+});
+export type TwoFactorLoginInput = z.infer<typeof twoFactorLoginInput>;
+
+export const twoFactorCodeInput = z.object({ code: twoFactorCodeSchema });
+export type TwoFactorCodeInput = z.infer<typeof twoFactorCodeInput>;
+
+export type OAuthProvider = "google" | "telegram";
+
+export type TelegramProviderInfo = {
+  enabled: boolean;
+  botUsername: string | null;
+  state: string | null;
+};
+
+export type OAuthProviders = {
+  google: boolean;
+  telegram: TelegramProviderInfo;
+};
+
+export type TwoFactorSetup = {
+  secret: string;
+  otpauthUrl: string;
+};

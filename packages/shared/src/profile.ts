@@ -73,7 +73,8 @@ export const publicUserSchema = z.object({
   avatarUrl: z.string().nullable(),
   bio: z.string().nullable(),
   bannerUrl: z.string().nullable(),
-  bannerStyle: bannerStyleSchema
+  bannerStyle: bannerStyleSchema,
+  isAdmin: z.boolean()
 });
 export type PublicUser = z.infer<typeof publicUserSchema>;
 

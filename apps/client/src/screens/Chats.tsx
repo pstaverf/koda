@@ -8,15 +8,19 @@ import {
   Copy,
   Hash,
   LogIn,
+  Megaphone,
   MessageCircle,
+  Mic,
   Plus,
   Search,
   SendHorizonal,
+  Trash2,
   Users,
   X
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useSearchParams } from "react-router";
+import { uploadVoiceMessage } from "../api/media.js";
 import {
   createChannel,
   createSpace,
@@ -29,6 +33,7 @@ import {
   sendMessage
 } from "../api/chats.js";
 import { ApiError } from "../api/http.js";
+import { AdminBadge } from "../components/AdminBadge.js";
 import { Avatar } from "../components/Avatar.js";
 import { GlassButton } from "../components/GlassButton.js";
 import { GlassInput } from "../components/GlassInput.js";
@@ -57,6 +62,11 @@ const failureCode = (failure: Error): ClientErrorCode =>
   failure instanceof ApiError ? failure.code : "UNKNOWN_ERROR";
 
 const timeFormat = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+const voiceDurationLabel = (durationMs: number | null): string => {
+  const seconds = Math.max(0, Math.round((durationMs ?? 0) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
 
 const dayLabel = (value: Date): string => {
@@ -88,11 +98,21 @@ const MessageRow = ({ message, grouped, mine }: { message: ChatMessage; grouped:
       <div className="chat-message-body">
         {grouped ? null : (
           <header className="chat-message-head">
-            <span className="chat-message-author">{message.author.displayName}</span>
+            <span className="chat-message-author">
+              {message.author.displayName}
+              {message.author.isAdmin ? <AdminBadge /> : null}
+            </span>
             <time dateTime={message.createdAt}>{timeFormat.format(createdAt)}</time>
           </header>
         )}
-        <p className="chat-message-text">{message.body}</p>
+        {message.kind === "voice" && message.audioUrl !== null ? (
+          <div className="chat-voice">
+            <audio controls preload="metadata" src={message.audioUrl} />
+            <span className="chat-voice-duration">{voiceDurationLabel(message.audioDurationMs)}</span>
+          </div>
+        ) : (
+          <p className="chat-message-text">{message.body}</p>
+        )}
       </div>
     </article>
   );
@@ -215,11 +235,21 @@ export const Chats = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordMs, setRecordMs] = useState(0);
+  const [voicePending, setVoicePending] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordStartedRef = useRef(0);
+  const recordDiscardRef = useRef(false);
+  const recordTimerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const chats = useQuery({ queryKey: ["chats"], queryFn: fetchChats });
   const spaces = chats.data?.spaces ?? [];
   const dms = chats.data?.dms ?? [];
+  const newsChannel = chats.data?.news ?? null;
   const activeSpace = spaces.find((space) => space.id === spaceChoice) ?? spaces[0] ?? null;
 
   const messages = useQuery({
@@ -361,7 +391,8 @@ export const Chats = () => {
   });
 
   const send = useMutation({
-    mutationFn: (body: string) => sendMessage(conversationId ?? "", body),
+    mutationFn: (payload: { body?: string; audioKey?: string; audioDurationMs?: number }) =>
+      sendMessage(conversationId ?? "", payload),
     onSuccess: (message) => {
       setDraft("");
       queryClient.setQueryData<ChatMessagesPage>(["chat-messages", message.conversationId], (current) =>
@@ -380,8 +411,108 @@ export const Chats = () => {
     if (body.length === 0 || conversationId === null || send.isPending) {
       return;
     }
-    send.mutate(body);
+    send.mutate({ body });
   };
+
+  const stopRecordStream = (): void => {
+    recordStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordStreamRef.current = null;
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  };
+
+  const uploadVoice = async (blob: Blob, durationMs: number): Promise<void> => {
+    if (blob.size === 0) {
+      return;
+    }
+    setVoicePending(true);
+    try {
+      const uploaded = await uploadVoiceMessage(blob);
+      send.mutate({ audioKey: uploaded.audioKey, audioDurationMs: Math.min(durationMs, 300000) });
+    } catch (failure) {
+      toast.error(errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR"));
+    } finally {
+      setVoicePending(false);
+    }
+  };
+
+  const startRecording = async (): Promise<void> => {
+    if (recording || voicePending) {
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((type) =>
+        MediaRecorder.isTypeSupported(type)
+      );
+      const recorder = new MediaRecorder(stream, preferred === undefined ? undefined : { mimeType: preferred });
+      recordChunksRef.current = [];
+      recordDiscardRef.current = false;
+      recordStartedRef.current = Date.now();
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          recordChunksRef.current.push(event.data);
+        }
+      };
+      recorder.onstop = () => {
+        const duration = Date.now() - recordStartedRef.current;
+        const chunks = recordChunksRef.current;
+        recordChunksRef.current = [];
+        stopRecordStream();
+        if (recordDiscardRef.current || duration < 400 || chunks.length === 0) {
+          setRecordMs(0);
+          return;
+        }
+        void uploadVoice(new Blob(chunks, { type: recorder.mimeType }), duration);
+        setRecordMs(0);
+      };
+      recorder.start(200);
+      recorderRef.current = recorder;
+      recordStreamRef.current = stream;
+      setRecording(true);
+      setRecordMs(0);
+      recordTimerRef.current = window.setInterval(() => {
+        const elapsed = Date.now() - recordStartedRef.current;
+        setRecordMs(elapsed);
+        if (elapsed >= 300000) {
+          recorderRef.current?.stop();
+          setRecording(false);
+        }
+      }, 200);
+    } catch {
+      toast.error(strings.chat.voiceDenied);
+    }
+  };
+
+  const finishRecording = (discard: boolean): void => {
+    recordDiscardRef.current = discard;
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    setRecording(false);
+    if (recorder !== null && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      stopRecordStream();
+      setRecordMs(0);
+    }
+  };
+
+  useEffect(
+    () => () => {
+      recordDiscardRef.current = true;
+      const recorder = recorderRef.current;
+      if (recorder !== null && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+      recordStreamRef.current?.getTracks().forEach((track) => track.stop());
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+      }
+    },
+    []
+  );
 
   const copyInvite = async (): Promise<void> => {
     if (activeSpace === null) {
@@ -404,6 +535,7 @@ export const Chats = () => {
 
   return (
     <div className={["chat-layout", conversationId !== null ? "has-conversation" : null].filter(Boolean).join(" ")}>
+
       <nav className="chat-rail glass-flat" aria-label={strings.chat.title}>
         <span className="chat-rail-brand">
           <KodaLogo size={34} />
@@ -421,6 +553,18 @@ export const Chats = () => {
         </button>
         <span className="chat-rail-divider" />
         <div className="chat-rail-spaces">
+          {newsChannel === null ? null : (
+            <button
+              type="button"
+              className={["chat-rail-space", "is-news", newsChannel.id === conversationId ? "is-active" : null]
+                .filter(Boolean)
+                .join(" ")}
+              title={newsChannel.name}
+              onClick={() => select(newsChannel.id)}
+            >
+              <Megaphone size={19} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          )}
           {spaces.map((space) => (
             <button
               key={space.id}
@@ -615,6 +759,7 @@ export const Chats = () => {
                   {activeConversation.spaceName ?? activeSpace.name}
                 </span>
               ) : null}
+
               {searchInput.length > 0 ? (
                 <button
                   type="button"
@@ -642,38 +787,74 @@ export const Chats = () => {
               <Thread page={messages.data} mineId={mineId} />
             )}
 
-            <form
-              className="chat-composer"
-              onSubmit={(event) => {
-                event.preventDefault();
-                submitMessage();
-              }}
-            >
-              <textarea
-                ref={textareaRef}
-                className="chat-composer-input"
-                rows={1}
-                maxLength={CHAT_MESSAGE_MAX_LENGTH}
-                placeholder={`${strings.chat.placeholder} ${activeConversation.kind === "channel" ? `#${activeConversation.name}` : activeConversation.name}`}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    submitMessage();
-                  }
+            {recording ? (
+              <div className="chat-composer chat-recorder">
+                <span className="chat-recording-dot" aria-hidden="true" />
+                <span className="chat-recording-time">{voiceDurationLabel(recordMs)}</span>
+                <span className="chat-recording-label">{strings.chat.recording}</span>
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label={strings.common.cancel}
+                  onClick={() => finishRecording(true)}
+                >
+                  <Trash2 size={18} aria-hidden="true" />
+                </button>
+                <GlassButton
+                  type="button"
+                  variant="primary"
+                  icon={SendHorizonal}
+                  iconOnly
+                  aria-label={strings.chat.sendVoice}
+                  onClick={() => finishRecording(false)}
+                />
+              </div>
+            ) : (
+              <form
+                className="chat-composer"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitMessage();
                 }}
-              />
-              <GlassButton
-                type="submit"
-                variant="primary"
-                icon={SendHorizonal}
-                iconOnly
-                aria-label={strings.chat.send}
-                disabled={draft.trim().length === 0}
-                loading={send.isPending}
-              />
-            </form>
+              >
+                {draft.trim().length === 0 ? (
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label={strings.chat.recordVoice}
+                    title={strings.chat.recordVoice}
+                    disabled={voicePending || send.isPending}
+                    onClick={() => void startRecording()}
+                  >
+                    <Mic size={20} aria-hidden="true" />
+                  </button>
+                ) : null}
+                <textarea
+                  ref={textareaRef}
+                  className="chat-composer-input"
+                  rows={1}
+                  maxLength={CHAT_MESSAGE_MAX_LENGTH}
+                  placeholder={strings.chat.placeholder}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      submitMessage();
+                    }
+                  }}
+                />
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  icon={SendHorizonal}
+                  iconOnly
+                  aria-label={strings.chat.send}
+                  disabled={draft.trim().length === 0}
+                  loading={send.isPending || voicePending}
+                />
+              </form>
+            )}
           </>
         )}
       </section>

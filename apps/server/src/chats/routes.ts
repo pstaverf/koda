@@ -18,10 +18,12 @@ import {
   joinSpace,
   listChats,
   markConversationRead,
+  newsChannelView,
   openDm,
   readMessages,
   searchChats,
-  sendMessage
+  sendMessage,
+  subscribeNewsChannel
 } from "./service.js";
 
 const readOverview = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
@@ -70,7 +72,7 @@ const sendMessageRoute = async (request: FastifyRequest, reply: FastifyReply): P
   const userId = requireUserId(request);
   const params = validateInput(conversationParamsSchema, request.params);
   const input = validateInput(sendMessageInput, request.body);
-  const message = await sendMessage(userId, params.conversationId, input.body);
+  const message = await sendMessage(userId, params.conversationId, input);
   await reply.send({ data: message });
 };
 
@@ -88,8 +90,18 @@ const searchRoute = async (request: FastifyRequest, reply: FastifyReply): Promis
   await reply.send({ data: { hits } });
 };
 
+const readNews = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  await reply.send({ data: await newsChannelView(requireUserId(request)) });
+};
+
+const subscribeNews = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  await reply.send({ data: await subscribeNewsChannel(requireUserId(request)) });
+};
+
 export const registerChatRoutes = async (app: FastifyInstance): Promise<void> => {
   app.get("/chats", { preHandler: authGuard }, readOverview);
+  app.get("/chats/news", { preHandler: authGuard }, readNews);
+  app.post("/chats/news/subscribe", { preHandler: authGuard }, subscribeNews);
   app.post("/chats/spaces", { preHandler: authGuard }, createSpaceRoute);
   app.post("/chats/spaces/join", { preHandler: authGuard }, joinSpaceRoute);
   app.post("/chats/spaces/:spaceId/channels", { preHandler: authGuard }, createChannelRoute);

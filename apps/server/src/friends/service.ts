@@ -7,7 +7,7 @@ import { db } from "../db/client.js";
 import { blocks, friendships, privacySettings, users, type User } from "../db/schema.js";
 import { AppError } from "../lib/errors.js";
 import { consumeLimit } from "../lib/rateLimit.js";
-import { presignedGetUrlOrNull } from "../media/storage.js";
+import { mediaUrl } from "../media/urls.js";
 import { publishToUser } from "../ws/hub.js";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -30,10 +30,11 @@ export const presentListUser = async (user: User): Promise<PublicUser> => ({
   id: user.id,
   publicId: user.publicId,
   displayName: user.displayName ?? user.publicId,
-  avatarUrl: await presignedGetUrlOrNull(user.avatarKey),
+  avatarUrl: mediaUrl(user.avatarKey),
   bio: null,
   bannerUrl: null,
-  bannerStyle: null
+  bannerStyle: null,
+  isAdmin: user.isAdmin
 });
 
 export const publishAll = (events: readonly PendingEvent[]): void => {

@@ -15,7 +15,8 @@ import { ApiError } from "../api/http.js";
 import { deleteAvatar, deleteBanner, uploadAvatar, uploadBanner } from "../api/media.js";
 import { fetchOwnProfile, updateOwnProfile } from "../api/profile.js";
 import { Avatar } from "../components/Avatar.js";
-import { Banner } from "../components/Banner.js";
+import { AdminBadge } from "../components/AdminBadge.js";
+import { bannerBackground } from "../components/Banner.js";
 import { EmojiButton } from "../components/EmojiButton.js";
 import { Field } from "../components/Field.js";
 import { GlassButton } from "../components/GlassButton.js";
@@ -173,9 +174,20 @@ export const Profile = () => {
 
   return (
     <div className="page">
-      <section className="profile-card glass-flat">
-        <Banner user={user} height={160} />
-        <div className="profile-card-body">
+      <section className="profile-hero glass-flat">
+        <div className="profile-hero-banner" style={{ background: bannerBackground(user.bannerStyle) }}>
+          {user.bannerUrl === null ? null : (
+            <img
+              src={user.bannerUrl}
+              alt=""
+              onError={(event) => {
+                event.currentTarget.style.opacity = "0";
+              }}
+            />
+          )}
+          <span className="profile-hero-fade" aria-hidden="true" />
+        </div>
+        <div className="profile-hero-body">
           <Avatar
             name={user.displayName}
             publicId={user.publicId}
@@ -184,7 +196,10 @@ export const Profile = () => {
             className="profile-avatar"
           />
           <div className="profile-card-text">
-            <h1 className="title-2">{user.displayName ?? user.publicId}</h1>
+            <h1 className="title-2">
+              {user.displayName ?? user.publicId}
+              {user.isAdmin ? <AdminBadge /> : null}
+            </h1>
             <span className="text-tertiary text-mono">{user.publicId}</span>
           </div>
         </div>

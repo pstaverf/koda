@@ -7,7 +7,8 @@ import type {
   ChatSearchHit,
   ChatSpace
 } from "@koda/shared/chats";
-import { CHAT_MESSAGES_PAGE_SIZE } from "@koda/shared/chats";
+import { CHAT_MESSAGES_PAGE_SIZE, NEWS_CHANNEL_NAME } from "@koda/shared/chats";
+import type { NewsChannel, NewsSubscribeResult, SendMessageInput } from "@koda/shared/chats";
 import type { PublicUser } from "@koda/shared/profile";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
@@ -24,6 +25,7 @@ import {
 } from "../db/schema.js";
 import { AppError } from "../lib/errors.js";
 import { presentListUser } from "../friends/service.js";
+import { mediaUrl } from "../media/urls.js";
 import { consumeLimit } from "../lib/rateLimit.js";
 import { publishToUser } from "../ws/hub.js";
 
@@ -69,7 +71,10 @@ const toMessage = (row: typeof messages.$inferSelect, authors: AuthorMap): ChatM
     id: row.id,
     conversationId: row.conversationId,
     author,
+    kind: row.kind === "voice" ? "voice" : "text",
     body: row.body,
+    audioUrl: mediaUrl(row.audioKey),
+    audioDurationMs: row.audioDurationMs,
     createdAt: row.createdAt.toISOString()
   };
 };
@@ -194,6 +199,49 @@ const latestMessageByConversation = async (conversationIds: readonly string[]): 
   return new Map(rows.map((row) => [row.conversationId, row.latest.toISOString()]));
 };
 
+const findNewsChannel = async (): Promise<Conversation | null> => {
+  const rows = await db
+    .select()
+    .from(conversations)
+    .where(
+      and(eq(conversations.kind, "channel"), eq(conversations.name, NEWS_CHANNEL_NAME), isNull(conversations.spaceId))
+    )
+    .limit(1);
+  return rows[0] ?? null;
+};
+
+export const newsChannelView = async (userId: string): Promise<NewsChannel | null> => {
+  const conversation = await findNewsChannel();
+  if (conversation === null) {
+    return null;
+  }
+  const memberRows = await db
+    .select({ userId: conversationMembers.userId })
+    .from(conversationMembers)
+    .where(and(eq(conversationMembers.conversationId, conversation.id), eq(conversationMembers.userId, userId)))
+    .limit(1);
+  const unread = await unreadByConversation(userId);
+  return {
+    id: conversation.id,
+    name: conversation.name ?? NEWS_CHANNEL_NAME,
+    topic: conversation.topic,
+    unreadCount: unread.get(conversation.id) ?? 0,
+    subscribed: memberRows.length > 0
+  };
+};
+
+export const subscribeNewsChannel = async (userId: string): Promise<NewsSubscribeResult> => {
+  const conversation = await findNewsChannel();
+  if (conversation === null) {
+    throw new AppError("CHAT_NOT_FOUND");
+  }
+  await db
+    .insert(conversationMembers)
+    .values({ conversationId: conversation.id, userId })
+    .onConflictDoNothing();
+  return { conversationId: conversation.id, subscribed: true };
+};
+
 export const listChats = async (userId: string): Promise<ChatsOverview> => {
   await assertChatUser(userId);
   const memberRows = await db
@@ -264,7 +312,7 @@ export const listChats = async (userId: string): Promise<ChatsOverview> => {
     const rightTime = right.lastMessageAt === null ? 0 : Date.parse(right.lastMessageAt);
     return rightTime - leftTime;
   });
-  return { spaces: spaceList, dms };
+  return { spaces: spaceList, dms, news: await newsChannelView(userId) };
 };
 
 const uniqueInviteCode = async (): Promise<string> => {
@@ -479,14 +527,28 @@ const conversationMemberIds = async (conversationId: string): Promise<string[]> 
   return rows.map((row) => row.userId);
 };
 
-export const sendMessage = async (userId: string, conversationId: string, body: string): Promise<ChatMessage> => {
+export const sendMessage = async (
+  userId: string,
+  conversationId: string,
+  input: SendMessageInput
+): Promise<ChatMessage> => {
   await findConversationForMember(userId, conversationId);
   if (!(await consumeLimit(`rl:chat_msg:${userId}`, messageRateLimit, messageRateWindowSeconds))) {
     throw new AppError("RATE_LIMITED");
   }
+  if (input.audioKey !== undefined && !input.audioKey.startsWith(`audio/${userId}/`)) {
+    throw new AppError("FORBIDDEN");
+  }
   const rows = await db
     .insert(messages)
-    .values({ conversationId, authorId: userId, body: body.trim() })
+    .values({
+      conversationId,
+      authorId: userId,
+      kind: input.audioKey === undefined ? "text" : "voice",
+      body: input.audioKey === undefined ? (input.body ?? "").trim() : "",
+      audioKey: input.audioKey ?? null,
+      audioDurationMs: input.audioKey === undefined ? null : (input.audioDurationMs ?? null)
+    })
     .returning();
   const created = rows[0];
   if (created === undefined) {

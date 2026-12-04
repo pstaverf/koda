@@ -2,6 +2,8 @@ import type {
   AuthSession,
   CodeVerified,
   LoginInput,
+  LoginResponse,
+  OAuthProviders,
   RegisterPasswordInput,
   ResetPasswordConfirmInput
 } from "@koda/shared/auth";
@@ -66,8 +68,15 @@ export const registerPassword = async (input: RegisterPasswordInput): Promise<Au
   return session;
 };
 
-export const login = async (input: LoginInput): Promise<AuthSession> => {
-  const session = await http.post<AuthSession>("/auth/login", input, { auth: false });
+export const fetchOAuthProviders = (): Promise<OAuthProviders> => http.get<OAuthProviders>("/auth/providers", { auth: false });
+
+export const googleSignInUrl = (next: string): string => `/api/v1/auth/oauth/google/start?redirect=${encodeURIComponent(next)}`;
+
+export const login = (input: LoginInput): Promise<LoginResponse> =>
+  http.post<LoginResponse>("/auth/login", input, { auth: false });
+
+export const loginTwoFactor = async (ticket: string, code: string): Promise<AuthSession> => {
+  const session = await http.post<AuthSession>("/auth/login/2fa", { ticket, code }, { auth: false });
   applySession(session);
   return session;
 };

@@ -5,6 +5,7 @@ import { GlassButton } from "./components/GlassButton.js";
 import { GlassPanel } from "./components/GlassPanel.js";
 import { KodaLogo } from "./components/KodaLogo.js";
 import { Spinner } from "./components/Spinner.js";
+import { AuthCallback } from "./screens/AuthCallback.js";
 import { Chats } from "./screens/Chats.js";
 import { CodeStep } from "./screens/register/CodeStep.js";
 import { EmailStep } from "./screens/register/EmailStep.js";
@@ -15,6 +16,7 @@ import { Login } from "./screens/Login.js";
 import { Profile } from "./screens/Profile.js";
 import { RegisterLayout } from "./screens/register/RegisterLayout.js";
 import { ResetPassword } from "./screens/ResetPassword.js";
+import { Settings } from "./screens/Settings.js";
 import { UserProfile } from "./screens/UserProfile.js";
 import { paths } from "./routes.js";
 import { strings } from "./strings.js";
@@ -101,6 +103,7 @@ const NotFound = () => {
 
 export const router = createBrowserRouter([
   { path: paths.home, element: <HomeRedirect /> },
+  { path: paths.authCallback, element: <AuthCallback /> },
   {
     element: <RequireGuest />,
     children: [
@@ -137,7 +140,7 @@ export const router = createBrowserRouter([
           { path: paths.profile, element: <Profile /> },
           { path: paths.profileUser, element: <UserProfile /> },
           { path: paths.friends, element: <SectionPending title={strings.nav.friends} /> },
-          { path: paths.settings, element: <SectionPending title={strings.nav.settings} /> }
+          { path: paths.settings, element: <Settings /> }
         ]
       }
     ]

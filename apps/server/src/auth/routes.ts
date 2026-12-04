@@ -2,6 +2,9 @@ import {
   type AuthSession,
   type CodeVerified,
   finishRegistrationInput,
+  type LoginResponse,
+  twoFactorCodeInput,
+  twoFactorLoginInput,
   loginInput,
   registerEmailInput,
   registerPasswordInput,
@@ -40,6 +43,15 @@ import {
   updateDisplayName
 } from "./register.js";
 import { authenticate } from "./login.js";
+import { googleCallback, oauthProviders, startGoogle, telegramCallback } from "./oauth.js";
+import {
+  createTwoFactorTicket,
+  disableTwoFactor,
+  enableTwoFactor,
+  isTwoFactorEnabled,
+  startTwoFactorSetup,
+  verifyTwoFactorLogin
+} from "./twofactor.js";
 import { confirmPasswordReset, requestPasswordReset } from "./reset.js";
 import {
   buildAuthSession,
@@ -180,10 +192,50 @@ const requestContext = (request: FastifyRequest): { userAgent: string | null; ip
 const login = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
   const input = validateInput(loginInput, request.body);
   const user = await authenticate(input, request.ip);
+  if (user.totpEnabledAt !== null) {
+    const payload: LoginResponse = { twoFactorRequired: true, ticket: createTwoFactorTicket(user.id) };
+    await reply.send({ data: payload });
+    return;
+  }
+  const session = await createSession({ userId: user.id, ...requestContext(request) });
+  setRefreshCookie(reply, session.refreshToken, session.maxAgeSeconds);
+  const payload: LoginResponse = await buildAuthSession(user, session.accessToken);
+  await reply.send({ data: payload });
+};
+
+const loginTwoFactor = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const input = validateInput(twoFactorLoginInput, request.body);
+  const user = await verifyTwoFactorLogin(input.ticket, input.code);
   const session = await createSession({ userId: user.id, ...requestContext(request) });
   setRefreshCookie(reply, session.refreshToken, session.maxAgeSeconds);
   const payload: AuthSession = await buildAuthSession(user, session.accessToken);
   await reply.send({ data: payload });
+};
+
+const twoFactorState = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const enabled = await isTwoFactorEnabled(requireUserId(request));
+  await reply.send({ data: { enabled } });
+};
+
+const twoFactorSetup = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const setup = await startTwoFactorSetup(requireUserId(request));
+  await reply.send({ data: setup });
+};
+
+const twoFactorEnable = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const input = validateInput(twoFactorCodeInput, request.body);
+  await enableTwoFactor(requireUserId(request), input.code);
+  await reply.send({ data: { enabled: true } });
+};
+
+const twoFactorDisable = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const input = validateInput(twoFactorCodeInput, request.body);
+  await disableTwoFactor(requireUserId(request), input.code);
+  await reply.send({ data: { enabled: false } });
+};
+
+const providers = async (_request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  await reply.send({ data: await oauthProviders() });
 };
 
 const refresh = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
@@ -245,6 +297,15 @@ export const registerAuthRoutes = async (app: FastifyInstance): Promise<void> =>
   app.post("/auth/register/password", { preHandler: cookieRouteGuard }, registerPassword);
   app.post("/auth/register/name", { preHandler: authGuard }, finishRegistration);
   app.post("/auth/login", { preHandler: cookieRouteGuard }, login);
+  app.post("/auth/login/2fa", { preHandler: cookieRouteGuard }, loginTwoFactor);
+  app.get("/auth/providers", { preHandler: apiGuard }, providers);
+  app.get("/auth/oauth/google/start", startGoogle);
+  app.get("/auth/oauth/google/callback", googleCallback);
+  app.get("/auth/oauth/telegram/callback", telegramCallback);
+  app.get("/auth/2fa", { preHandler: authGuard }, twoFactorState);
+  app.post("/auth/2fa/setup", { preHandler: authGuard }, twoFactorSetup);
+  app.post("/auth/2fa/enable", { preHandler: authGuard }, twoFactorEnable);
+  app.post("/auth/2fa/disable", { preHandler: authGuard }, twoFactorDisable);
   app.post("/auth/refresh", { preHandler: cookieRouteGuard }, refresh);
   app.post("/auth/logout", { preHandler: cookieRouteGuard }, logout);
   app.post("/auth/logout-all", { preHandler: cookieRouteGuard }, logoutAll);

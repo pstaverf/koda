@@ -40,11 +40,25 @@ const envSchema = z.object({
   S3_FORCE_PATH_STYLE: booleanFlag.optional(),
   S3_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(604800).optional(),
   TURNSTILE_SECRET_KEY: z.string().min(1),
+  ADMIN_EMAIL: z.string().optional(),
+  ADMIN_PASSWORD: z.string().optional(),
+  ADMIN_NAME: z.string().optional(),
+  PUBLIC_API_URL: z.string().optional(),
+  APP_URL: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z.string().optional(),
   TRUST_PROXY: booleanFlag.optional()
 }).refine((value) => value.NODE_ENV !== "production" || value.COOKIE_SECURE === true, {
   path: ["COOKIE_SECURE"],
   message: "must be true in production"
 });
+
+const optionalValue = (value: string | undefined): string | null => {
+  const trimmed = value?.trim() ?? "";
+  return trimmed.length === 0 ? null : trimmed;
+};
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -99,7 +113,22 @@ export const env = {
     forcePathStyle: raw.S3_FORCE_PATH_STYLE ?? true,
     urlTtlSeconds: raw.S3_URL_TTL_SECONDS ?? 3600
   },
-  turnstileSecretKey: raw.TURNSTILE_SECRET_KEY
+  turnstileSecretKey: raw.TURNSTILE_SECRET_KEY,
+  publicApiUrl: (raw.PUBLIC_API_URL ?? `http://localhost:${raw.PORT ?? 4000}`).replace(/\/+$/, ""),
+  appUrl: (raw.APP_URL ?? raw.ALLOWED_ORIGINS[0] ?? "http://localhost:5173").replace(/\/+$/, ""),
+  google: {
+    clientId: optionalValue(raw.GOOGLE_CLIENT_ID),
+    clientSecret: optionalValue(raw.GOOGLE_CLIENT_SECRET)
+  },
+  telegram: {
+    botToken: optionalValue(raw.TELEGRAM_BOT_TOKEN),
+    botUsername: optionalValue(raw.TELEGRAM_BOT_USERNAME)
+  },
+  admin: {
+    email: raw.ADMIN_EMAIL === undefined || raw.ADMIN_EMAIL.length === 0 ? null : raw.ADMIN_EMAIL.trim().toLowerCase(),
+    password: raw.ADMIN_PASSWORD === undefined || raw.ADMIN_PASSWORD.length === 0 ? null : raw.ADMIN_PASSWORD,
+    name: raw.ADMIN_NAME === undefined || raw.ADMIN_NAME.length === 0 ? "ADMIN" : raw.ADMIN_NAME
+  }
 };
 
 export type Env = typeof env;

@@ -12,7 +12,8 @@ import { blocks, friendships, presence, privacySettings, users, type PrivacySett
 import { AppError } from "../lib/errors.js";
 import { formatExactLastSeen, formatRecentLastSeen, lastSeenLongAgoText, onlineText } from "../lib/time.js";
 import { presentCurrentUser } from "../auth/session.js";
-import { deleteObject, presignedGetUrlOrNull } from "../media/storage.js";
+import { deleteObject } from "../media/storage.js";
+import { mediaUrl } from "../media/urls.js";
 import { redis } from "../redis/client.js";
 
 type Relation = {
@@ -137,14 +138,15 @@ const buildPresence = (
   return { status: "offline", lastSeen: { hidden: false, text } };
 };
 
-const buildPublicUser = async (user: User, bioVisible: boolean, bannerVisible: boolean): Promise<PublicUser> => ({
+const buildPublicUser = (user: User, bioVisible: boolean, bannerVisible: boolean): PublicUser => ({
   id: user.id,
   publicId: user.publicId,
   displayName: user.displayName ?? user.publicId,
-  avatarUrl: await presignedGetUrlOrNull(user.avatarKey),
+  avatarUrl: mediaUrl(user.avatarKey),
   bio: bioVisible ? user.bio : null,
-  bannerUrl: bannerVisible ? await presignedGetUrlOrNull(user.bannerKey) : null,
-  bannerStyle: bannerVisible ? (user.bannerStyle ?? null) : null
+  bannerUrl: bannerVisible ? mediaUrl(user.bannerKey) : null,
+  bannerStyle: bannerVisible ? (user.bannerStyle ?? null) : null,
+  isAdmin: user.isAdmin
 });
 
 export const getOwnProfile = async (userId: string): Promise<CurrentUser> => presentCurrentUser(await requireActiveUser(userId));
@@ -204,7 +206,7 @@ export const getProfileView = async (viewerId: string, publicId: string, timeZon
     ? hiddenPresence
     : buildPresence(online, lastSeenAt, targetPrivacy, viewerPrivacy, isSelf, relation.friends, timeZone);
   return {
-    user: await buildPublicUser(target, bioVisible, bannerVisible),
+    user: buildPublicUser(target, bioVisible, bannerVisible),
     presence: presenceView,
     relation: relation.state,
     blockedByMe: blockState.byMe,
