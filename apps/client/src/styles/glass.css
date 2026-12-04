@@ -455,3 +455,80 @@ html[data-reduced-transparency="true"] .modal-backdrop {
     background: var(--color-surface-solid);
   }
 }
+
+/* Discord-like solid surfaces: no buggy liquid glass */
+.ambient,
+.ambient-orb,
+.ambient-grain,
+.ambient-shader {
+  display: none !important;
+}
+
+.glass,
+.glass-strong,
+.glass-pill,
+.glass-flat,
+.bottom-nav,
+.chat-layout,
+.chat-rail,
+.chat-list,
+.chat-window,
+.sidebar {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.glass::before,
+.glass-strong::before,
+.glass-pill::before,
+.glass-flat::before,
+.glass-pill::after,
+.glass-button-primary::after,
+.bottom-nav::before,
+.bottom-nav::after {
+  display: none !important;
+}
+
+.glass {
+  background: var(--glass-fill) !important;
+}
+
+.glass-strong {
+  background: var(--glass-fill-strong) !important;
+}
+
+.glass-flat {
+  background: var(--glass-fill) !important;
+}
+
+.bottom-nav {
+  background: var(--color-surface-solid-strong) !important;
+  border-color: var(--glass-border) !important;
+  box-shadow: var(--shadow-md) !important;
+}
+
+.chat-layout {
+  background: var(--color-bg) !important;
+  border-color: var(--glass-border) !important;
+}
+
+.chat-rail {
+  background: var(--color-surface-solid-strong) !important;
+}
+
+.chat-list {
+  background: var(--color-bg-elevated) !important;
+}
+
+.chat-window {
+  background: var(--color-bg) !important;
+}
+
+.sidebar {
+  background: var(--color-bg-elevated) !important;
+}
+
+.nav-lens::before {
+  background: var(--color-accent) !important;
+  box-shadow: none !important;
+}
