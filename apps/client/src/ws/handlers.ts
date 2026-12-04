@@ -5,7 +5,8 @@ import {
   wsFriendEventPayloadSchema,
   wsPresenceUpdatePayloadSchema,
   wsTypingUpdatePayloadSchema,
-  wsCallSignalPayloadSchema
+  wsCallSignalPayloadSchema,
+  wsChatReactionPayloadSchema
 } from "@koda/shared/ws";
 import { markRead } from "../api/chats.js";
 import { queryClient } from "../lib/queryClient.js";
@@ -101,6 +102,13 @@ export const handleServerMessage = (raw: string): void => {
     }
     case "chats:updated": {
       void queryClient.invalidateQueries({ queryKey: ["chats"] });
+      return;
+    }
+    case "chat:reaction": {
+      const event = wsChatReactionPayloadSchema.safeParse(payload);
+      if (event.success) {
+        void queryClient.invalidateQueries({ queryKey: ["chat-messages", event.data.conversationId] });
+      }
       return;
     }
     case "call:signal": {

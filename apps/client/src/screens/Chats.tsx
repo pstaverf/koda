@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  Paperclip,
   Phone,
   PhoneOff,
   Plus,
@@ -25,7 +26,7 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useSearchParams } from "react-router";
-import { uploadVoiceMessage } from "../api/media.js";
+import { uploadChatMedia, uploadVoiceMessage } from "../api/media.js";
 import {
   createChannel,
   createSpace,
@@ -35,7 +36,8 @@ import {
   markRead,
   openDm,
   searchChats,
-  sendMessage
+  sendMessage,
+  toggleReaction
 } from "../api/chats.js";
 import { ApiError } from "../api/http.js";
 import { AdminBadge } from "../components/AdminBadge.js";
@@ -94,7 +96,19 @@ const dayLabel = (value: Date): string => {
 const sameDay = (left: Date, right: Date): boolean =>
   left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
 
-const MessageRow = ({ message, grouped, mine }: { message: ChatMessage; grouped: boolean; mine: boolean }) => {
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢"];
+
+const MessageRow = ({
+  message,
+  grouped,
+  mine,
+  onReact
+}: {
+  message: ChatMessage;
+  grouped: boolean;
+  mine: boolean;
+  onReact: (messageId: string, emoji: string) => void;
+}) => {
   const createdAt = new Date(message.createdAt);
   return (
     <article className={["chat-message", grouped ? "is-grouped" : null, mine ? "is-mine" : null].filter(Boolean).join(" ")}>
@@ -115,18 +129,55 @@ const MessageRow = ({ message, grouped, mine }: { message: ChatMessage; grouped:
         )}
         {message.kind === "voice" && message.audioUrl !== null ? (
           <div className="chat-voice">
+            <span className="chat-voice-icon" aria-hidden="true">🎙</span>
             <audio controls preload="metadata" src={message.audioUrl} />
             <span className="chat-voice-duration">{voiceDurationLabel(message.audioDurationMs)}</span>
+          </div>
+        ) : message.kind === "image" && message.mediaUrl !== null ? (
+          <div className="chat-media">
+            <img src={message.mediaUrl} alt="Фото" loading="lazy" />
+          </div>
+        ) : message.kind === "video" && message.mediaUrl !== null ? (
+          <div className="chat-media">
+            <video controls preload="metadata" src={message.mediaUrl} />
           </div>
         ) : (
           <p className="chat-message-text">{message.body}</p>
         )}
+        {message.reactions.length > 0 ? (
+          <div className="chat-reactions">
+            {message.reactions.map((reaction) => (
+              <button
+                key={reaction.emoji}
+                type="button"
+                className={["chat-reaction", reaction.mine ? "is-mine" : null].filter(Boolean).join(" ")}
+                onClick={() => onReact(message.id, reaction.emoji)}
+              >
+                <span>{reaction.emoji}</span>
+                <span>{reaction.count}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="chat-reaction-add">
+          {QUICK_REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="chat-reaction-quick"
+              onClick={() => onReact(message.id, emoji)}
+              aria-label={`Реакция ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
       </div>
     </article>
   );
 };
 
-const Thread = ({ page, mineId }: { page: ChatMessagesPage; mineId: string }) => {
+const Thread = ({ page, mineId, onReact }: { page: ChatMessagesPage; mineId: string; onReact: (messageId: string, emoji: string) => void }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
   const messageCount = page.messages.length;
 
@@ -161,7 +212,7 @@ const Thread = ({ page, mineId }: { page: ChatMessagesPage; mineId: string }) =>
         return (
           <div key={message.id}>
             {showDay ? <div className="chat-day">{dayLabel(createdAt)}</div> : null}
-            <MessageRow message={message} grouped={grouped} mine={message.author.id === mineId} />
+            <MessageRow message={message} grouped={grouped} mine={message.author.id === mineId} onReact={onReact} />
           </div>
         );
       })}
@@ -246,6 +297,8 @@ export const Chats = () => {
   const [recording, setRecording] = useState(false);
   const [recordMs, setRecordMs] = useState(0);
   const [voicePending, setVoicePending] = useState(false);
+  const [mediaPending, setMediaPending] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const call = useCallStore();
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -416,8 +469,13 @@ export const Chats = () => {
   });
 
   const send = useMutation({
-    mutationFn: (payload: { body?: string; audioKey?: string; audioDurationMs?: number }) =>
-      sendMessage(conversationId ?? "", payload),
+    mutationFn: (payload: {
+      body?: string;
+      audioKey?: string;
+      audioDurationMs?: number;
+      mediaKey?: string;
+      mediaKind?: "image" | "video";
+    }) => sendMessage(conversationId ?? "", payload),
     onSuccess: (message) => {
       setDraft("");
       queryClient.setQueryData<ChatMessagesPage>(["chat-messages", message.conversationId], (current) =>
@@ -550,6 +608,35 @@ export const Chats = () => {
       setTimeout(() => setCopied(false), 1800);
     } catch {
       toast.error(strings.common.retry);
+    }
+  };
+
+  const handleReact = (messageId: string, emoji: string): void => {
+    if (conversationId === null) {
+      return;
+    }
+    void toggleReaction(conversationId, messageId, emoji)
+      .then(() => queryClient.invalidateQueries({ queryKey: ["chat-messages", conversationId] }))
+      .catch(() => toast.error(strings.common.retry));
+  };
+
+  const handleFileChange = async (event: { target: { files: FileList | null } }): Promise<void> => {
+    const file = event.target.files?.[0];
+    if (file === undefined || conversationId === null) {
+      return;
+    }
+    setMediaPending(true);
+    try {
+      const uploaded = await uploadChatMedia(file);
+      const kind = file.type.startsWith("video/") ? "video" : "image";
+      send.mutate({ mediaKey: uploaded.mediaKey, mediaKind: kind });
+    } catch {
+      toast.error(strings.common.retry);
+    } finally {
+      setMediaPending(false);
+      if (fileInputRef.current !== null) {
+        fileInputRef.current.value = "";
+      }
     }
   };
 
@@ -849,7 +936,7 @@ export const Chats = () => {
                 <p className="text-secondary">{errorText("CHAT_NOT_FOUND")}</p>
               </div>
             ) : (
-              <Thread page={messages.data} mineId={mineId} />
+              <Thread page={messages.data} mineId={mineId} onReact={handleReact} />
             )}
 
             {recording ? (
@@ -882,6 +969,25 @@ export const Chats = () => {
                   submitMessage();
                 }}
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  className="chat-file-input"
+                  onChange={(event) => void handleFileChange(event)}
+                />
+                {draft.trim().length === 0 ? (
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label="Прикрепить фото или видео"
+                    title="Прикрепить фото или видео"
+                    disabled={mediaPending || send.isPending}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Paperclip size={20} aria-hidden="true" />
+                  </button>
+                ) : null}
                 {draft.trim().length === 0 ? (
                   <button
                     type="button"

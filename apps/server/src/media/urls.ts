@@ -21,7 +21,7 @@ export const mediaUrl = (key: string | null): string | null => {
 export const mediaUrlOrNull = (key: string | null): string | null => mediaUrl(key);
 
 export const isMediaKeyAllowed = (key: string): boolean =>
-  (key.startsWith("avatars/") || key.startsWith("banners/") || key.startsWith("audio/")) && !key.includes("..");
+  (key.startsWith("avatars/") || key.startsWith("banners/") || key.startsWith("audio/") || key.startsWith("chat/")) && !key.includes("..");
 
 export const verifyMediaSignature = (key: string, expiresAt: number, signature: string): boolean => {
   if (!Number.isFinite(expiresAt) || expiresAt * 1000 < Date.now() || !isMediaKeyAllowed(key)) {

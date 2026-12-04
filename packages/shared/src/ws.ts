@@ -15,6 +15,7 @@ export const wsServerEventTypes = [
   "chat:message",
   "chat:typing",
   "chats:updated",
+  "chat:reaction",
   "call:signal"
 ] as const;
 
@@ -73,6 +74,15 @@ export const wsChatsUpdatedPayloadSchema = z.object({
 });
 export type WsChatsUpdatedPayload = z.infer<typeof wsChatsUpdatedPayloadSchema>;
 
+export const wsChatReactionPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  messageId: z.uuid(),
+  emoji: z.string().min(1),
+  userId: z.uuid(),
+  added: z.boolean()
+});
+export type WsChatReactionPayload = z.infer<typeof wsChatReactionPayloadSchema>;
+
 export const wsCallSignalKindSchema = z.enum(["voice", "video"]);
 export type WsCallSignalKind = z.infer<typeof wsCallSignalKindSchema>;
 
@@ -116,4 +126,5 @@ export type WsServerEvent =
   | WsEnvelope<"chat:message", WsChatMessagePayload>
   | WsEnvelope<"chat:typing", WsTypingUpdatePayload>
   | WsEnvelope<"chats:updated", WsChatsUpdatedPayload>
+  | WsEnvelope<"chat:reaction", WsChatReactionPayload>
   | WsEnvelope<"call:signal", WsCallSignalPayload>;

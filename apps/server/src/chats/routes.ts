@@ -7,6 +7,7 @@ import {
   createSpaceInput,
   joinSpaceInput,
   sendMessageInput,
+  chatReactionInputSchema,
   spaceParamsSchema
 } from "@koda/shared/chats";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -23,7 +24,8 @@ import {
   readMessages,
   searchChats,
   sendMessage,
-  subscribeNewsChannel
+  subscribeNewsChannel,
+  toggleMessageReaction
 } from "./service.js";
 
 const readOverview = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
@@ -76,6 +78,17 @@ const sendMessageRoute = async (request: FastifyRequest, reply: FastifyReply): P
   await reply.send({ data: message });
 };
 
+const reactRoute = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const userId = requireUserId(request);
+  const params = request.params as { conversationId?: unknown; messageId?: unknown };
+  const conversationId = typeof params.conversationId === "string" ? params.conversationId : "";
+  const messageId = typeof params.messageId === "string" ? params.messageId : "";
+  const body = request.body as { emoji?: unknown };
+  const input = validateInput(chatReactionInputSchema, { emoji: body.emoji });
+  const result = await toggleMessageReaction(userId, conversationId, messageId, input.emoji);
+  await reply.send({ data: result });
+};
+
 const readRoute = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
   const userId = requireUserId(request);
   const params = validateInput(conversationParamsSchema, request.params);
@@ -108,6 +121,7 @@ export const registerChatRoutes = async (app: FastifyInstance): Promise<void> =>
   app.post("/chats/dms", { preHandler: authGuard }, openDmRoute);
   app.get("/chats/conversations/:conversationId/messages", { preHandler: authGuard }, readMessagesRoute);
   app.post("/chats/conversations/:conversationId/messages", { preHandler: authGuard }, sendMessageRoute);
+  app.post("/chats/conversations/:conversationId/messages/:messageId/reactions", { preHandler: authGuard }, reactRoute);
   app.post("/chats/conversations/:conversationId/read", { preHandler: authGuard }, readRoute);
   app.get("/chats/search", { preHandler: authGuard }, searchRoute);
 };

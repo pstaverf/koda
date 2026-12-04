@@ -41,18 +41,26 @@ export const sendMessageInput = z
   .object({
     body: messageBodySchema.optional(),
     audioKey: z.string().min(8).max(240).optional(),
-    audioDurationMs: z.coerce.number().int().min(200).max(CHAT_VOICE_MAX_SECONDS * 1000).optional()
+    audioDurationMs: z.coerce.number().int().min(200).max(CHAT_VOICE_MAX_SECONDS * 1000).optional(),
+    mediaKey: z.string().min(8).max(240).optional(),
+    mediaKind: z.enum(["image", "video"]).optional()
   })
   .refine(
-    (value) => (value.body !== undefined && value.body.length > 0) || value.audioKey !== undefined,
+    (value) =>
+      (value.body !== undefined && value.body.length > 0) ||
+      value.audioKey !== undefined ||
+      value.mediaKey !== undefined,
     { error: "CHAT_MESSAGE_EMPTY" }
   )
   .refine((value) => value.audioKey === undefined || value.audioDurationMs !== undefined, {
     error: "VALIDATION_FAILED"
+  })
+  .refine((value) => value.mediaKey === undefined || value.mediaKind !== undefined, {
+    error: "VALIDATION_FAILED"
   });
 export type SendMessageInput = z.infer<typeof sendMessageInput>;
 
-export const chatMessageKindSchema = z.enum(["text", "voice"]);
+export const chatMessageKindSchema = z.enum(["text", "voice", "image", "video"]);
 export type ChatMessageKind = z.infer<typeof chatMessageKindSchema>;
 
 export const voiceUploadResultSchema = z.object({
@@ -86,6 +94,13 @@ export const chatSearchQuerySchema = z.object({
 });
 export type ChatSearchQuery = z.infer<typeof chatSearchQuerySchema>;
 
+export const chatReactionSchema = z.object({
+  emoji: z.string(),
+  count: z.number().int().min(0),
+  mine: z.boolean()
+});
+export type ChatReaction = z.infer<typeof chatReactionSchema>;
+
 export const chatMessageSchema = z.object({
   id: z.uuid(),
   conversationId: z.uuid(),
@@ -94,6 +109,9 @@ export const chatMessageSchema = z.object({
   body: z.string(),
   audioUrl: z.string().nullable(),
   audioDurationMs: z.number().int().nullable(),
+  mediaUrl: z.string().nullable(),
+  mediaKind: z.enum(["image", "video"]).nullable(),
+  reactions: z.array(chatReactionSchema).default([]),
   createdAt: z.string()
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
@@ -157,6 +175,17 @@ export const chatSearchHitSchema = z.object({
   conversation: chatConversationSchema
 });
 export type ChatSearchHit = z.infer<typeof chatSearchHitSchema>;
+
+export const chatMediaUploadResultSchema = z.object({
+  mediaKey: z.string(),
+  mediaUrl: z.string()
+});
+export type ChatMediaUploadResult = z.infer<typeof chatMediaUploadResultSchema>;
+
+export const chatReactionInputSchema = z.object({
+  emoji: z.string().trim().min(1).max(16)
+});
+export type ChatReactionInput = z.infer<typeof chatReactionInputSchema>;
 
 export const chatSearchResultSchema = z.object({
   hits: z.array(chatSearchHitSchema)

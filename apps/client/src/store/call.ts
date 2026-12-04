@@ -1,4 +1,5 @@
 import type { PublicUser } from "@koda/shared/profile";
+import { useSessionStore } from "./session.js";
 import { wsCallSignalPayloadSchema, type WsCallSignalPayload } from "@koda/shared/ws";
 import { create } from "zustand";
 import { sendCallSignal } from "../ws/connection.js";
@@ -200,12 +201,14 @@ export const useCallStore = create<CallState>()((set, get) => ({
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
 
+      const currentUser = useSessionStore.getState().user;
+      const caller = currentUser?.displayName ? (currentUser as PublicUser) : undefined;
       sendSignal({
         callId,
         conversationId,
         toUserId: peer.id,
         kind,
-        caller: peer,
+        caller,
         signal: { type: "offer", sdp: offer.sdp ?? "" }
       });
       set({ status: "connecting" });

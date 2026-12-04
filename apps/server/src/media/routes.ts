@@ -2,7 +2,7 @@ import {
   AVATAR_MAX_BYTES,
   BANNER_MAX_BYTES
 } from "@koda/shared/constants";
-import type { VoiceUploadResult } from "@koda/shared/chats";
+import type { ChatMediaUploadResult, VoiceUploadResult } from "@koda/shared/chats";
 import { CHAT_VOICE_MAX_BYTES } from "@koda/shared/chats";
 import { type AvatarResult, type BannerResult, type MediaKind, mediaMaxBytes } from "@koda/shared/profile";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -96,6 +96,33 @@ const uploadVoice = async (request: FastifyRequest, reply: FastifyReply): Promis
   const key = `audio/${userId}/${randomHex(16)}.${audio.extension}`;
   await putObject(key, buffer, audio.contentType);
   const result: VoiceUploadResult = { audioKey: key, audioUrl: `${mediaUrl(key) ?? ""}` };
+  await reply.send({ data: result });
+};
+
+const uploadChatMedia = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  const userId = requireUserId(request);
+  if (!request.isMultipart()) {
+    throw new AppError("MEDIA_TYPE_UNSUPPORTED");
+  }
+  const file = await request.file({ limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 } });
+  if (file === undefined) {
+    throw new AppError("FIELD_REQUIRED");
+  }
+  const buffer = await file.toBuffer();
+  if (file.file.truncated || buffer.length > 10 * 1024 * 1024) {
+    throw new AppError("MEDIA_TOO_LARGE");
+  }
+  if (buffer.length === 0) {
+    throw new AppError("FIELD_REQUIRED");
+  }
+  const mimeType = file.mimetype || "application/octet-stream";
+  if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) {
+    throw new AppError("MEDIA_TYPE_UNSUPPORTED");
+  }
+  const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.split("/")[1]?.split(";")[0] ?? "bin";
+  const key = `chat/${userId}/${randomHex(16)}.${extension}`;
+  await putObject(key, buffer, mimeType);
+  const result: ChatMediaUploadResult = { mediaKey: key, mediaUrl: mediaUrl(key) ?? "" };
   await reply.send({ data: result });
 };
 
@@ -194,5 +221,10 @@ export const registerMediaRoutes = async (app: FastifyInstance): Promise<void> =
     "/media/voice",
     { preHandler: authGuard, bodyLimit: CHAT_VOICE_MAX_BYTES + multipartOverheadBytes },
     uploadVoice
+  );
+  app.post(
+    "/media/chat",
+    { preHandler: authGuard, bodyLimit: 10 * 1024 * 1024 + multipartOverheadBytes },
+    uploadChatMedia
   );
 };

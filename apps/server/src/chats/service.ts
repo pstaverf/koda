@@ -18,6 +18,7 @@ import {
   conversationMembers,
   conversations,
   messages,
+  messageReactions,
   spaceMembers,
   spaces,
   users,
@@ -62,19 +63,62 @@ const loadAuthors = async (authorIds: readonly string[]): Promise<AuthorMap> => 
   return authors;
 };
 
-const toMessage = (row: typeof messages.$inferSelect, authors: AuthorMap): ChatMessage => {
+const loadReactions = async (messageIds: readonly string[], viewerId: string): Promise<ReactionMap> => {
+  const result: ReactionMap = new Map();
+  if (messageIds.length === 0) {
+    return result;
+  }
+  const rows = await db
+    .select()
+    .from(messageReactions)
+    .where(inArray(messageReactions.messageId, [...messageIds]));
+  const grouped = new Map<string, Map<string, { count: number; mine: boolean }>>();
+  for (const row of rows) {
+    if (!grouped.has(row.messageId)) {
+      grouped.set(row.messageId, new Map());
+    }
+    const emojiMap = grouped.get(row.messageId)!;
+    const current = emojiMap.get(row.emoji) ?? { count: 0, mine: false };
+    current.count += 1;
+    if (row.userId === viewerId) {
+      current.mine = true;
+    }
+    emojiMap.set(row.emoji, current);
+  }
+  for (const [messageId, emojiMap] of grouped) {
+    result.set(
+      messageId,
+      [...emojiMap.entries()].map(([emoji, value]) => ({ emoji, count: value.count, mine: value.mine }))
+    );
+  }
+  for (const messageId of messageIds) {
+    if (!result.has(messageId)) {
+      result.set(messageId, []);
+    }
+  }
+  return result;
+};
+
+type ReactionMap = Map<string, ChatMessage["reactions"]>;
+
+const toMessage = (row: typeof messages.$inferSelect, authors: AuthorMap, reactions: ReactionMap = new Map()): ChatMessage => {
   const author = authors.get(row.authorId);
   if (author === undefined) {
     throw new AppError("NOT_FOUND");
   }
+  const kind =
+    row.kind === "voice" || row.kind === "image" || row.kind === "video" ? row.kind : "text";
   return {
     id: row.id,
     conversationId: row.conversationId,
     author,
-    kind: row.kind === "voice" ? "voice" : "text",
+    kind,
     body: row.body,
     audioUrl: mediaUrl(row.audioKey),
     audioDurationMs: row.audioDurationMs,
+    mediaUrl: mediaUrl(row.mediaKey),
+    mediaKind: kind === "image" || kind === "video" ? kind : null,
+    reactions: reactions.get(row.id) ?? [],
     createdAt: row.createdAt.toISOString()
   };
 };
@@ -499,7 +543,11 @@ export const openDm = async (userId: string, publicId: string): Promise<ChatConv
         return created;
       })
     );
-  return conversationView(conversation, userId);
+  const view = await conversationView(conversation, userId);
+  for (const memberId of [userId, target.id]) {
+    publishToUser(memberId, { type: "chats:updated", payload: {} });
+  }
+  return view;
 };
 
 export const readMessages = async (
@@ -515,7 +563,8 @@ export const readMessages = async (
     .orderBy(desc(messages.createdAt))
     .limit(limit);
   const authors = await loadAuthors(rows.map((row) => row.authorId));
-  const list = rows.reverse().map((row) => toMessage(row, authors));
+  const reactions = await loadReactions(rows.map((row) => row.id), userId);
+  const list = rows.reverse().map((row) => toMessage(row, authors, reactions));
   return { conversation: await conversationView(conversation, userId), messages: list };
 };
 
@@ -539,14 +588,25 @@ export const sendMessage = async (
   if (input.audioKey !== undefined && !input.audioKey.startsWith(`audio/${userId}/`)) {
     throw new AppError("FORBIDDEN");
   }
+  if (input.mediaKey !== undefined) {
+    if (!input.mediaKey.startsWith(`chat/${userId}/`)) {
+      throw new AppError("FORBIDDEN");
+    }
+    if (input.mediaKind === undefined) {
+      throw new AppError("VALIDATION_FAILED");
+    }
+  }
+  const kind =
+    input.audioKey !== undefined ? "voice" : input.mediaKey !== undefined ? (input.mediaKind ?? "image") : "text";
   const rows = await db
     .insert(messages)
     .values({
       conversationId,
       authorId: userId,
-      kind: input.audioKey === undefined ? "text" : "voice",
-      body: input.audioKey === undefined ? (input.body ?? "").trim() : "",
+      kind,
+      body: input.audioKey === undefined && input.mediaKey === undefined ? (input.body ?? "").trim() : "",
       audioKey: input.audioKey ?? null,
+      mediaKey: input.mediaKey ?? null,
       audioDurationMs: input.audioKey === undefined ? null : (input.audioDurationMs ?? null)
     })
     .returning();
@@ -558,11 +618,62 @@ export const sendMessage = async (
     .update(conversationMembers)
     .set({ lastReadAt: created.createdAt })
     .where(and(eq(conversationMembers.conversationId, conversationId), eq(conversationMembers.userId, userId)));
-  const message = toMessage(created, await loadAuthors([created.authorId]));
+  const reactions = await loadReactions([created.id], userId);
+  const message = toMessage(created, await loadAuthors([created.authorId]), reactions);
   for (const memberId of await conversationMemberIds(conversationId)) {
     publishToUser(memberId, { type: "chat:message", payload: { message } });
   }
   return message;
+};
+
+export const toggleMessageReaction = async (
+  userId: string,
+  conversationId: string,
+  messageId: string,
+  emoji: string
+): Promise<{ added: boolean }> => {
+  await findConversationForMember(userId, conversationId);
+  const messageRows = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(eq(messages.id, messageId), eq(messages.conversationId, conversationId), isNull(messages.deletedAt)))
+    .limit(1);
+  if (messageRows.length === 0) {
+    throw new AppError("CHAT_NOT_FOUND");
+  }
+  const existing = await db
+    .select({ userId: messageReactions.userId })
+    .from(messageReactions)
+    .where(
+      and(
+        eq(messageReactions.messageId, messageId),
+        eq(messageReactions.userId, userId),
+        eq(messageReactions.emoji, emoji)
+      )
+    )
+    .limit(1);
+  let added = false;
+  if (existing.length > 0) {
+    await db
+      .delete(messageReactions)
+      .where(
+        and(
+          eq(messageReactions.messageId, messageId),
+          eq(messageReactions.userId, userId),
+          eq(messageReactions.emoji, emoji)
+        )
+      );
+  } else {
+    await db
+      .insert(messageReactions)
+      .values({ messageId, userId, emoji })
+      .onConflictDoNothing();
+    added = true;
+  }
+  for (const memberId of await conversationMemberIds(conversationId)) {
+    publishToUser(memberId, { type: "chat:reaction", payload: { conversationId, messageId, emoji, userId, added } });
+  }
+  return { added };
 };
 
 export const markConversationRead = async (userId: string, conversationId: string): Promise<void> => {
@@ -589,9 +700,10 @@ export const searchChats = async (userId: string, query: string): Promise<ChatSe
     .orderBy(desc(messages.createdAt))
     .limit(30);
   const authors = await loadAuthors(rows.map((row) => row.message.authorId));
+  const reactions = await loadReactions(rows.map((row) => row.message.id), userId);
   const hits: ChatSearchHit[] = [];
   for (const row of rows) {
-    hits.push({ message: toMessage(row.message, authors), conversation: await conversationView(row.conversation, userId) });
+    hits.push({ message: toMessage(row.message, authors, reactions), conversation: await conversationView(row.conversation, userId) });
   }
   return hits;
 };

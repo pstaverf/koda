@@ -255,6 +255,7 @@ export const messages = pgTable(
     kind: text("kind").notNull().default("text"),
     body: varchar("body", { length: 4000 }).notNull(),
     audioKey: text("audio_key"),
+    mediaKey: text("media_key"),
     audioDurationMs: integer("audio_duration_ms"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
@@ -263,7 +264,25 @@ export const messages = pgTable(
   (table) => [
     index("messages_conversation_created_index").on(table.conversationId, table.createdAt),
     index("messages_author_id_index").on(table.authorId),
-    check("messages_kind_check", sql`${table.kind} in ('text', 'voice')`)
+    check("messages_kind_check", sql`${table.kind} in ('text', 'voice', 'image', 'video')`)
+  ]
+);
+
+export const messageReactions = pgTable(
+  "message_reactions",
+  {
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    emoji: varchar("emoji", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    primaryKey({ columns: [table.messageId, table.userId, table.emoji] }),
+    index("message_reactions_message_id_index").on(table.messageId)
   ]
 );
 

@@ -43,6 +43,12 @@ export const sendMessage = (
 export const markRead = (conversationId: string): Promise<null> =>
   http.post<null>(`/chats/conversations/${encodeURIComponent(conversationId)}/read`);
 
+export const toggleReaction = (conversationId: string, messageId: string, emoji: string): Promise<{ added: boolean }> =>
+  http.post<{ added: boolean }>(
+    `/chats/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+    { emoji }
+  );
+
 export const searchChats = async (query: string): Promise<ChatSearchHit[]> => {
   const result = await http.get<ChatSearchResult>(`/chats/search?q=${encodeURIComponent(query)}`);
   return result.hits;
