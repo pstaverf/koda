@@ -2,10 +2,12 @@ import { WS_PING_INTERVAL_MS, WS_PONG_TIMEOUT_MS } from "@koda/shared/constants"
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { assertOrigin } from "../lib/guards.js";
+import { assertWsConnectAllowed } from "../lib/shield.js";
 import { createConnection } from "./connection.js";
 
 const originGuard = async (request: FastifyRequest): Promise<void> => {
   assertOrigin(request);
+  await assertWsConnectAllowed(request);
 };
 
 const handleSocket = (socket: WebSocket, request: FastifyRequest): void => {

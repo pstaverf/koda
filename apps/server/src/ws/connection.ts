@@ -4,15 +4,24 @@ import type { WebSocket } from "@fastify/websocket";
 import type { FastifyBaseLogger } from "fastify";
 import { isSessionRevoked } from "../auth/session.js";
 import { loggableError } from "../lib/errors.js";
+import {
+  WS_MAX_CONNECTIONS_PER_USER,
+  WS_MAX_PENDING_MESSAGES,
+  WS_MESSAGE_LIMIT,
+  WS_MESSAGE_WINDOW_MS,
+  createBurstGuard
+} from "../lib/shield.js";
 import { authenticateMessage } from "./auth.js";
-import { registerClient, unregisterClient, type WsClient } from "./hub.js";
+import { countUserClients, registerClient, unregisterClient, type WsClient } from "./hub.js";
 import { handlePresenceSubscribe, markConnected, markDisconnected, markHeartbeat } from "./presence.js";
 import { handleChatTyping } from "./typing.js";
 import { handleCallSignal } from "./calls.js";
+import { handleVoiceJoin, handleVoiceLeave, handleVoiceSignal, leaveAllVoiceRooms } from "./voice.js";
 
 const policyViolation = 1008;
 const unsupportedData = 1003;
 const internalError = 1011;
+const tryAgainLater = 1013;
 
 export type WsConnection = {
   onPong: () => void;
@@ -43,6 +52,8 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
   let client: WsClient | null = null;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
+  let pending = 0;
+  const messageGuard = createBurstGuard(WS_MESSAGE_LIMIT, WS_MESSAGE_WINDOW_MS);
 
   const close = (code: number, reason: string): void => {
     if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
@@ -72,6 +83,10 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
       return;
     }
     clearTimeout(authTimer);
+    if (countUserClients(identity.userId) >= WS_MAX_CONNECTIONS_PER_USER) {
+      close(tryAgainLater, "too many connections");
+      return;
+    }
     const created: WsClient = { ...identity, subscriptions: new Set(), send, close };
     try {
       await markConnected(created.userId);
@@ -113,6 +128,24 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
       }
       return;
     }
+    if (envelope.data.type === "voice:join") {
+      if (!(await handleVoiceJoin(current, envelope.data.payload))) {
+        close(unsupportedData, "invalid message");
+      }
+      return;
+    }
+    if (envelope.data.type === "voice:leave") {
+      if (!(await handleVoiceLeave(current, envelope.data.payload))) {
+        close(unsupportedData, "invalid message");
+      }
+      return;
+    }
+    if (envelope.data.type === "voice:signal") {
+      if (!(await handleVoiceSignal(current, envelope.data.payload))) {
+        close(unsupportedData, "invalid message");
+      }
+      return;
+    }
   };
 
   const handle = async (raw: string): Promise<void> => {
@@ -137,8 +170,23 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
       close(unsupportedData, "binary not supported");
       return;
     }
+    if (!messageGuard()) {
+      close(policyViolation, "message rate limit");
+      return;
+    }
+    if (pending >= WS_MAX_PENDING_MESSAGES) {
+      close(tryAgainLater, "too many pending messages");
+      return;
+    }
     const raw = messageText(data);
-    enqueue(() => handle(raw));
+    pending += 1;
+    enqueue(async () => {
+      try {
+        await handle(raw);
+      } finally {
+        pending -= 1;
+      }
+    });
   });
 
   socket.on("error", () => {
@@ -155,6 +203,7 @@ export const createConnection = (socket: WebSocket, log: FastifyBaseLogger): WsC
         return;
       }
       unregisterClient(current);
+      leaveAllVoiceRooms(current.userId);
       await markDisconnected(current.userId);
     });
   });

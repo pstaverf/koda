@@ -4,7 +4,14 @@ import {
   WS_RECONNECT_MAX_MS,
   WS_RECONNECT_MIN_MS
 } from "@koda/shared/constants";
-import type { WsCallSignalPayload, WsChatTypingPayload, WsClientMessage, WsPresenceSubscribePayload } from "@koda/shared/ws";
+import type {
+  WsCallSignalPayload,
+  WsChatTypingPayload,
+  WsClientMessage,
+  WsPresenceSubscribePayload,
+  WsVoiceRoomPayload,
+  WsVoiceSignalPayload
+} from "@koda/shared/ws";
 import { onSignOut, refreshSession, signOutLocally } from "../api/http.js";
 import { getTimeZone } from "../lib/timezone.js";
 import { useSessionStore } from "../store/session.js";
@@ -52,6 +59,26 @@ export const sendCallSignal = (payload: WsCallSignalPayload): void => {
     return;
   }
   send(current, { type: "call:signal", payload });
+};
+
+const sendVoiceMessage = (message: WsClientMessage): void => {
+  const current = socket;
+  if (current === null || current.readyState !== WebSocket.OPEN || !useWsStore.getState().authenticated) {
+    return;
+  }
+  send(current, message);
+};
+
+export const sendVoiceJoin = (payload: WsVoiceRoomPayload): void => {
+  sendVoiceMessage({ type: "voice:join", payload });
+};
+
+export const sendVoiceLeave = (payload: WsVoiceRoomPayload): void => {
+  sendVoiceMessage({ type: "voice:leave", payload });
+};
+
+export const sendVoiceSignal = (payload: WsVoiceSignalPayload): void => {
+  sendVoiceMessage({ type: "voice:signal", payload });
 };
 
 export const notifyTyping = (conversationId: string): void => {

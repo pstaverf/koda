@@ -49,11 +49,25 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_BOT_USERNAME: z.string().optional(),
+  STUN_URLS: csvList.optional(),
+  TURN_URLS: csvList.optional(),
+  TURN_USERNAME: z.string().min(1).optional(),
+  TURN_PASSWORD: z.string().min(1).optional(),
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
   TRUST_PROXY: booleanFlag.optional()
-}).refine((value) => value.NODE_ENV !== "production" || value.COOKIE_SECURE === true, {
-  path: ["COOKIE_SECURE"],
-  message: "must be true in production"
-});
+})
+  .refine((value) => value.NODE_ENV !== "production" || value.COOKIE_SECURE === true, {
+    path: ["COOKIE_SECURE"],
+    message: "must be true in production"
+  })
+  .refine(
+    (value) =>
+      (value.TURN_URLS !== undefined) ===
+      (value.TURN_USERNAME !== undefined && value.TURN_PASSWORD !== undefined),
+    { path: ["TURN_URLS"], message: "TURN_URLS needs TURN_USERNAME and TURN_PASSWORD" }
+  );
 
 const optionalValue = (value: string | undefined): string | null => {
   const trimmed = value?.trim() ?? "";
@@ -114,6 +128,14 @@ export const env = {
     urlTtlSeconds: raw.S3_URL_TTL_SECONDS ?? 3600
   },
   turnstileSecretKey: raw.TURNSTILE_SECRET_KEY,
+  calls: {
+    iceServers: [
+      { urls: raw.STUN_URLS ?? ["stun:stun.l.google.com:19302"] },
+      ...(raw.TURN_URLS === undefined
+        ? []
+        : [{ urls: raw.TURN_URLS, username: raw.TURN_USERNAME ?? "", credential: raw.TURN_PASSWORD ?? "" }])
+    ]
+  },
   publicApiUrl: (raw.PUBLIC_API_URL ?? `http://localhost:${raw.PORT ?? 4000}`).replace(/\/+$/, ""),
   appUrl: (raw.APP_URL ?? raw.ALLOWED_ORIGINS[0] ?? "http://localhost:5173").replace(/\/+$/, ""),
   google: {
@@ -123,6 +145,11 @@ export const env = {
   telegram: {
     botToken: optionalValue(raw.TELEGRAM_BOT_TOKEN),
     botUsername: optionalValue(raw.TELEGRAM_BOT_USERNAME)
+  },
+  push: {
+    publicKey: optionalValue(raw.VAPID_PUBLIC_KEY),
+    privateKey: optionalValue(raw.VAPID_PRIVATE_KEY),
+    subject: optionalValue(raw.VAPID_SUBJECT) ?? "mailto:admin@koda.local"
   },
   admin: {
     email: raw.ADMIN_EMAIL === undefined || raw.ADMIN_EMAIL.length === 0 ? null : raw.ADMIN_EMAIL.trim().toLowerCase(),

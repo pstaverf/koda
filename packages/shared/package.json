@@ -14,6 +14,16 @@
       "types": "./dist/profile.d.ts",
       "default": "./dist/profile.js"
     },
+    "./calls": {
+      "development": "./src/calls.ts",
+      "types": "./dist/calls.d.ts",
+      "default": "./dist/calls.js"
+    },
+    "./push": {
+      "development": "./src/push.ts",
+      "types": "./dist/push.d.ts",
+      "default": "./dist/push.js"
+    },
     "./chats": {
       "development": "./src/chats.ts",
       "types": "./dist/chats.d.ts",
@@ -48,6 +58,16 @@
       "development": "./src/constants.ts",
       "types": "./dist/constants.d.ts",
       "default": "./dist/constants.js"
+    },
+    "./permissions": {
+      "development": "./src/permissions.ts",
+      "types": "./dist/permissions.d.ts",
+      "default": "./dist/permissions.js"
+    },
+    "./emojiFingerprint": {
+      "development": "./src/emojiFingerprint.ts",
+      "types": "./dist/emojiFingerprint.d.ts",
+      "default": "./dist/emojiFingerprint.js"
     }
   },
   "scripts": {

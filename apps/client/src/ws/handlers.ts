@@ -1,12 +1,16 @@
 import type { ChatMessage, ChatMessagesPage } from "@koda/shared/chats";
 import {
   wsChatMessagePayloadSchema,
+  wsChatMessageUpdatedPayloadSchema,
   wsEnvelopeSchema,
   wsFriendEventPayloadSchema,
   wsPresenceUpdatePayloadSchema,
   wsTypingUpdatePayloadSchema,
   wsCallSignalPayloadSchema,
-  wsChatReactionPayloadSchema
+  wsChatReactionPayloadSchema,
+  wsVoicePeersPayloadSchema,
+  wsVoiceParticipantPayloadSchema,
+  wsVoiceSignalPayloadSchema
 } from "@koda/shared/ws";
 import { markRead } from "../api/chats.js";
 import { queryClient } from "../lib/queryClient.js";
@@ -16,6 +20,7 @@ import { usePresenceStore } from "../store/presence.js";
 import { useTypingStore } from "../store/typing.js";
 import { useWsStore } from "./store.js";
 import { useCallStore } from "../store/call.js";
+import { useVoiceChannelStore } from "../store/voiceChannel.js";
 
 const parseJson = (raw: string): unknown => {
   try {
@@ -48,6 +53,7 @@ export const handleServerMessage = (raw: string): void => {
   switch (type) {
     case "auth:ok": {
       useWsStore.getState().setAuthenticated(true);
+      useVoiceChannelStore.getState().rejoin();
       return;
     }
     case "presence:update": {
@@ -93,6 +99,18 @@ export const handleServerMessage = (raw: string): void => {
       applyChatMessage(event.data.message);
       return;
     }
+    case "chat:message:updated": {
+      const event = wsChatMessageUpdatedPayloadSchema.safeParse(payload);
+      if (event.success) {
+        void queryClient.invalidateQueries({ queryKey: ["chat-messages", event.data.conversationId] });
+        void queryClient.invalidateQueries({ queryKey: ["chat-pinned", event.data.conversationId] });
+        void queryClient.invalidateQueries({ queryKey: ["chats"] });
+        void queryClient.invalidateQueries({
+          queryKey: ["chat-history", event.data.conversationId, event.data.messageId]
+        });
+      }
+      return;
+    }
     case "chat:typing": {
       const event = wsTypingUpdatePayloadSchema.safeParse(payload);
       if (event.success) {
@@ -115,6 +133,34 @@ export const handleServerMessage = (raw: string): void => {
       const event = wsCallSignalPayloadSchema.safeParse(payload);
       if (event.success) {
         useCallStore.getState().handleSignal(event.data);
+      }
+      return;
+    }
+    case "voice:peers": {
+      const event = wsVoicePeersPayloadSchema.safeParse(payload);
+      if (event.success) {
+        useVoiceChannelStore.getState().handlePeers(event.data);
+      }
+      return;
+    }
+    case "voice:joined": {
+      const event = wsVoiceParticipantPayloadSchema.safeParse(payload);
+      if (event.success) {
+        useVoiceChannelStore.getState().handleJoined(event.data);
+      }
+      return;
+    }
+    case "voice:left": {
+      const event = wsVoiceParticipantPayloadSchema.safeParse(payload);
+      if (event.success) {
+        useVoiceChannelStore.getState().handleLeft(event.data);
+      }
+      return;
+    }
+    case "voice:signal": {
+      const event = wsVoiceSignalPayloadSchema.safeParse(payload);
+      if (event.success) {
+        useVoiceChannelStore.getState().handleSignal(event.data);
       }
       return;
     }

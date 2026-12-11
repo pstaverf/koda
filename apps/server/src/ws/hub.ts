@@ -102,6 +102,8 @@ export const registerClient = (client: WsClient): void => {
   subscriber?.subscribe(userChannel(client.userId)).catch(ignore);
 };
 
+export const countUserClients = (userId: string): number => clientsByUser.get(userId)?.size ?? 0;
+
 export const unregisterClient = (client: WsClient): void => {
   const existing = clientsByUser.get(client.userId);
   if (existing === undefined) {

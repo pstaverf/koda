@@ -1,8 +1,10 @@
 import type { PublicUser } from "@koda/shared/profile";
 import { useSessionStore } from "./session.js";
+import { generateE2eeKeyPair, commitmentFor, deriveSessionKey, computeEmojis, type E2eeKeyPair } from "../lib/e2ee.js";
 import { wsCallSignalPayloadSchema, type WsCallSignalPayload } from "@koda/shared/ws";
 import { create } from "zustand";
 import { sendCallSignal } from "../ws/connection.js";
+import { rtcConfiguration } from "../lib/rtcConfig.js";
 import { toast } from "./toasts.js";
 
 type CallStatus = "idle" | "outgoing" | "incoming" | "connecting" | "connected";
@@ -19,6 +21,8 @@ type CallState = {
   remoteStream: MediaStream | null;
   muted: boolean;
   cameraOff: boolean;
+  emojis: string[];
+  secure: boolean;
   error: string | null;
   startCall: (peer: PublicUser, conversationId: string, kind: "voice" | "video") => Promise<void>;
   acceptCall: () => Promise<void>;
@@ -29,7 +33,7 @@ type CallState = {
   handleSignal: (payload: unknown) => void;
 };
 
-const rtcConfig: RTCConfiguration = {
+let rtcConfig: RTCConfiguration = {
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
 };
 
@@ -39,6 +43,12 @@ let remoteStream: MediaStream | null = null;
 let pendingOffer: RTCSessionDescriptionInit | null = null;
 const pendingIce: RTCIceCandidateInit[] = [];
 let currentCallId: string | null = null;
+let e2eeKeyPair: E2eeKeyPair | null = null;
+let remotePublicKeyRaw: Uint8Array | null = null;
+let remoteCommitment: string | null = null;
+let localCommitment: string | null = null;
+let keySent = false;
+let callTimeoutHandle: number | null = null;
 
 const constraintsFor = (kind: "voice" | "video"): MediaStreamConstraints => ({
   audio: true,
@@ -73,6 +83,15 @@ const cleanup = (set: (partial: Partial<CallState>) => void): void => {
   pendingOffer = null;
   pendingIce.length = 0;
   currentCallId = null;
+  e2eeKeyPair = null;
+  remotePublicKeyRaw = null;
+  remoteCommitment = null;
+  localCommitment = null;
+  keySent = false;
+  if (callTimeoutHandle !== null) {
+    window.clearTimeout(callTimeoutHandle);
+    callTimeoutHandle = null;
+  }
   set({
     status: "idle",
     callId: null,
@@ -84,6 +103,8 @@ const cleanup = (set: (partial: Partial<CallState>) => void): void => {
     remoteStream: null,
     muted: false,
     cameraOff: false,
+    emojis: [],
+    secure: false,
     error: null
   });
 };
@@ -123,6 +144,10 @@ const createPeerConnection = (
   connection.onconnectionstatechange = () => {
     const state = connection.connectionState;
     if (state === "connected") {
+      if (callTimeoutHandle !== null) {
+        window.clearTimeout(callTimeoutHandle);
+        callTimeoutHandle = null;
+      }
       set({ status: "connected" });
     } else if (state === "failed" || state === "closed") {
       const stateSnapshot = useCallStore.getState();
@@ -170,6 +195,8 @@ export const useCallStore = create<CallState>()((set, get) => ({
   remoteStream: null,
   muted: false,
   cameraOff: false,
+  emojis: [],
+  secure: false,
   error: null,
 
   startCall: async (peer, conversationId, kind) => {
@@ -195,11 +222,15 @@ export const useCallStore = create<CallState>()((set, get) => ({
       localStream = stream;
       set({ localStream: stream });
 
+      rtcConfig = await rtcConfiguration();
       const connection = createPeerConnection(peer.id, callId, conversationId, kind, set);
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
 
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
+
+      e2eeKeyPair = await generateE2eeKeyPair();
+      localCommitment = await commitmentFor(e2eeKeyPair.publicKeyRaw);
 
       const currentUser = useSessionStore.getState().user;
       const caller = currentUser?.displayName ? (currentUser as PublicUser) : undefined;
@@ -211,7 +242,21 @@ export const useCallStore = create<CallState>()((set, get) => ({
         caller,
         signal: { type: "offer", sdp: offer.sdp ?? "" }
       });
+      sendSignal({
+        callId,
+        conversationId,
+        toUserId: peer.id,
+        kind,
+        signal: { type: "commit", commitment: localCommitment }
+      });
       set({ status: "connecting" });
+      callTimeoutHandle = window.setTimeout(() => {
+        const current = useCallStore.getState();
+        if (current.status !== "connected" && current.callId === callId) {
+          endCallInternal(set);
+          toast.error("Нет ответа");
+        }
+      }, 60000);
     } catch (error) {
       cleanup(set);
       toast.error(mediaErrorMessage(error));
@@ -233,6 +278,7 @@ export const useCallStore = create<CallState>()((set, get) => ({
       localStream = stream;
       set({ localStream: stream, status: "connecting" });
 
+      rtcConfig = await rtcConfiguration();
       const connection = createPeerConnection(peerId, callId, conversationId, kind, set);
       stream.getTracks().forEach((track) => connection.addTrack(track, stream));
 
@@ -242,12 +288,30 @@ export const useCallStore = create<CallState>()((set, get) => ({
       const answer = await connection.createAnswer();
       await connection.setLocalDescription(answer);
 
+      e2eeKeyPair = await generateE2eeKeyPair();
+      localCommitment = await commitmentFor(e2eeKeyPair.publicKeyRaw);
+
       sendSignal({
         callId,
         conversationId,
         toUserId: peerId,
         kind,
         signal: { type: "answer", sdp: answer.sdp ?? "" }
+      });
+      sendSignal({
+        callId,
+        conversationId,
+        toUserId: peerId,
+        kind,
+        signal: { type: "commit", commitment: localCommitment }
+      });
+      // callee reveals public key immediately
+      sendSignal({
+        callId,
+        conversationId,
+        toUserId: peerId,
+        kind,
+        signal: { type: "key", publicKey: btoa(String.fromCharCode(...e2eeKeyPair.publicKeyRaw)) }
       });
     } catch (error) {
       cleanup(set);
@@ -291,7 +355,7 @@ export const useCallStore = create<CallState>()((set, get) => ({
     set({ cameraOff: next });
   },
 
-  handleSignal: (payload: unknown) => {
+  handleSignal: async (payload: unknown) => {
     const parsed = wsCallSignalPayloadSchema.safeParse(payload);
     if (!parsed.success) {
       return;
@@ -324,6 +388,12 @@ export const useCallStore = create<CallState>()((set, get) => ({
         kind: signal.kind,
         error: null
       });
+      callTimeoutHandle = window.setTimeout(() => {
+        const current = useCallStore.getState();
+        if (current.status === "incoming" && current.callId === signal.callId) {
+          cleanup(set);
+        }
+      }, 60000);
       return;
     }
 
@@ -347,6 +417,51 @@ export const useCallStore = create<CallState>()((set, get) => ({
           void peerConnection.addIceCandidate(candidate).catch(() => undefined);
         } else {
           pendingIce.push(candidate);
+        }
+        break;
+      }
+      case "commit": {
+        remoteCommitment = signal.signal.commitment;
+        break;
+      }
+      case "key": {
+        const raw = Uint8Array.from(atob(signal.signal.publicKey), (c) => c.charCodeAt(0));
+        remotePublicKeyRaw = raw;
+        const stateNow = get();
+        // If we are callee, verify caller's key against commitment.
+        if (remoteCommitment !== null && e2eeKeyPair !== null) {
+          const hash = await (async () => {
+            const { sha256Hex } = await import("@koda/shared/emojiFingerprint");
+            return sha256Hex(raw);
+          })();
+          if (hash !== remoteCommitment) {
+            cleanup(set);
+            toast.error("Ключ собеседника не совпал: соединение не защищено");
+            return;
+          }
+        }
+        // If we are caller and haven't revealed yet, reveal now.
+        if (e2eeKeyPair !== null && !keySent) {
+          keySent = true;
+          sendSignal({
+            callId: stateNow.callId ?? signal.callId,
+            conversationId: stateNow.conversationId ?? signal.conversationId,
+            toUserId: stateNow.peerId ?? fromUserId,
+            kind: stateNow.kind,
+            signal: { type: "key", publicKey: btoa(String.fromCharCode(...e2eeKeyPair.publicKeyRaw)) }
+          });
+        }
+        // Derive if possible.
+        if (e2eeKeyPair !== null && remotePublicKeyRaw !== null) {
+          try {
+            const sessionKey = await deriveSessionKey(e2eeKeyPair.privateKey, remotePublicKeyRaw);
+            const pubA = e2eeKeyPair.publicKeyRaw;
+            const pubB = remotePublicKeyRaw;
+            const emojis = await computeEmojis(sessionKey, pubA, pubB);
+            set({ emojis, secure: true });
+          } catch {
+            toast.error("Не удалось установить защищённое соединение");
+          }
         }
         break;
       }

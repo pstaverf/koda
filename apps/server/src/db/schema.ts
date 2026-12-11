@@ -27,8 +27,8 @@ export const friendEventTypeEnum = pgEnum("friend_event_type", [
   "cancelled",
   "removed"
 ]);
-export const conversationKindEnum = pgEnum("conversation_kind", ["channel", "dm"]);
-export const spaceRoleEnum = pgEnum("space_role", ["owner", "member"]);
+export const conversationKindEnum = pgEnum("conversation_kind", ["channel", "dm", "voice"]);
+export const spaceRoleEnum = pgEnum("space_role", ["owner", "member", "admin"]);
 
 export const users = pgTable(
   "users",
@@ -180,6 +180,10 @@ export const spaces = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     name: varchar("name", { length: 48 }).notNull(),
+    description: varchar("description", { length: 500 }),
+    iconKey: text("icon_key"),
+    bannerKey: text("banner_key"),
+    isPublic: boolean("is_public").notNull().default(false),
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -199,6 +203,7 @@ export const spaceMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: spaceRoleEnum("role").notNull().default("member"),
+    roleId: uuid("role_id"),
     joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow()
   },
   (table) => [primaryKey({ columns: [table.spaceId, table.userId] }), index("space_members_user_id_index").on(table.userId)]
@@ -257,6 +262,10 @@ export const messages = pgTable(
     audioKey: text("audio_key"),
     mediaKey: text("media_key"),
     audioDurationMs: integer("audio_duration_ms"),
+    audioWaveform: jsonb("audio_waveform").$type<number[]>(),
+    replyToMessageId: uuid("reply_to_message_id"),
+    pinnedAt: timestamp("pinned_at", { withTimezone: true }),
+    editedHistory: jsonb("edited_history").$type<string[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true })
@@ -284,6 +293,75 @@ export const messageReactions = pgTable(
     primaryKey({ columns: [table.messageId, table.userId, table.emoji] }),
     index("message_reactions_message_id_index").on(table.messageId)
   ]
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+  },
+  (table) => [
+    uniqueIndex("push_subscriptions_endpoint_unique").on(table.endpoint),
+    index("push_subscriptions_user_id_index").on(table.userId)
+  ]
+);
+
+export const spaceRoles = pgTable(
+  "space_roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 32 }).notNull(),
+    color: varchar("color", { length: 16 }),
+    position: integer("position").notNull().default(0),
+    permissions: text("permissions").notNull().default("0"),
+    isEveryone: boolean("is_everyone").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("space_roles_space_id_index").on(table.spaceId)]
+);
+
+export const spaceInvites = pgTable(
+  "space_invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    code: varchar("code", { length: 32 }).notNull(),
+    creatorId: uuid("creator_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    maxUses: integer("max_uses"),
+    uses: integer("uses").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("space_invites_code_unique").on(table.code), index("space_invites_space_id_index").on(table.spaceId)]
+);
+
+export const channelOverrides = pgTable(
+  "channel_overrides",
+  {
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    roleId: uuid("role_id").references(() => spaceRoles.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    allow: text("allow").notNull().default("0"),
+    deny: text("deny").notNull().default("0")
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.roleId, table.userId] })]
 );
 
 export type User = typeof users.$inferSelect;

@@ -3,7 +3,15 @@ import { chatMessageSchema } from "./chats.js";
 import { isValidTimeZone, WS_SUBSCRIBE_MAX_USERS } from "./constants.js";
 import { presenceStatusSchema, publicUserSchema } from "./profile.js";
 
-export const wsClientMessageTypes = ["auth", "presence:subscribe", "chat:typing", "call:signal"] as const;
+export const wsClientMessageTypes = [
+  "auth",
+  "presence:subscribe",
+  "chat:typing",
+  "call:signal",
+  "voice:join",
+  "voice:leave",
+  "voice:signal"
+] as const;
 
 export const wsServerEventTypes = [
   "auth:ok",
@@ -13,10 +21,15 @@ export const wsServerEventTypes = [
   "friends:accepted",
   "friends:removed",
   "chat:message",
+  "chat:message:updated",
   "chat:typing",
   "chats:updated",
   "chat:reaction",
-  "call:signal"
+  "call:signal",
+  "voice:peers",
+  "voice:joined",
+  "voice:left",
+  "voice:signal"
 ] as const;
 
 export const wsEnvelopeSchema = z.object({
@@ -69,6 +82,12 @@ export const wsChatMessagePayloadSchema = z.object({
 });
 export type WsChatMessagePayload = z.infer<typeof wsChatMessagePayloadSchema>;
 
+export const wsChatMessageUpdatedPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  messageId: z.uuid()
+});
+export type WsChatMessageUpdatedPayload = z.infer<typeof wsChatMessageUpdatedPayloadSchema>;
+
 export const wsChatsUpdatedPayloadSchema = z.object({
   spaceId: z.uuid().optional()
 });
@@ -97,12 +116,43 @@ export const wsCallSignalPayloadSchema = z.object({
     z.object({ type: z.literal("offer"), sdp: z.string().min(1) }),
     z.object({ type: z.literal("answer"), sdp: z.string().min(1) }),
     z.object({ type: z.literal("ice"), candidate: z.unknown() }),
+    z.object({ type: z.literal("commit"), commitment: z.string().min(1) }),
+    z.object({ type: z.literal("key"), publicKey: z.string().min(1) }),
     z.object({ type: z.literal("reject") }),
     z.object({ type: z.literal("busy") }),
     z.object({ type: z.literal("end") })
   ])
 });
 export type WsCallSignalPayload = z.infer<typeof wsCallSignalPayloadSchema>;
+
+export const wsVoiceRoomPayloadSchema = z.object({
+  conversationId: z.uuid()
+});
+export type WsVoiceRoomPayload = z.infer<typeof wsVoiceRoomPayloadSchema>;
+
+export const wsVoiceSignalPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  toUserId: z.uuid(),
+  fromUserId: z.uuid().optional(),
+  signal: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("offer"), sdp: z.string().min(1) }),
+    z.object({ type: z.literal("answer"), sdp: z.string().min(1) }),
+    z.object({ type: z.literal("ice"), candidate: z.unknown() })
+  ])
+});
+export type WsVoiceSignalPayload = z.infer<typeof wsVoiceSignalPayloadSchema>;
+
+export const wsVoicePeersPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  peers: z.array(publicUserSchema)
+});
+export type WsVoicePeersPayload = z.infer<typeof wsVoicePeersPayloadSchema>;
+
+export const wsVoiceParticipantPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  user: publicUserSchema
+});
+export type WsVoiceParticipantPayload = z.infer<typeof wsVoiceParticipantPayloadSchema>;
 
 export type WsEnvelope<TType extends string, TPayload> = {
   type: TType;
@@ -114,7 +164,10 @@ export type WsClientMessage =
   | WsEnvelope<"auth", WsAuthPayload>
   | WsEnvelope<"presence:subscribe", WsPresenceSubscribePayload>
   | WsEnvelope<"chat:typing", WsChatTypingPayload>
-  | WsEnvelope<"call:signal", WsCallSignalPayload>;
+  | WsEnvelope<"call:signal", WsCallSignalPayload>
+  | WsEnvelope<"voice:join", WsVoiceRoomPayload>
+  | WsEnvelope<"voice:leave", WsVoiceRoomPayload>
+  | WsEnvelope<"voice:signal", WsVoiceSignalPayload>;
 
 export type WsServerEvent =
   | WsEnvelope<"auth:ok", WsAuthOkPayload>
@@ -124,7 +177,12 @@ export type WsServerEvent =
   | WsEnvelope<"friends:accepted", WsFriendEventPayload>
   | WsEnvelope<"friends:removed", WsFriendEventPayload>
   | WsEnvelope<"chat:message", WsChatMessagePayload>
+  | WsEnvelope<"chat:message:updated", WsChatMessageUpdatedPayload>
   | WsEnvelope<"chat:typing", WsTypingUpdatePayload>
   | WsEnvelope<"chats:updated", WsChatsUpdatedPayload>
   | WsEnvelope<"chat:reaction", WsChatReactionPayload>
-  | WsEnvelope<"call:signal", WsCallSignalPayload>;
+  | WsEnvelope<"call:signal", WsCallSignalPayload>
+  | WsEnvelope<"voice:peers", WsVoicePeersPayload>
+  | WsEnvelope<"voice:joined", WsVoiceParticipantPayload>
+  | WsEnvelope<"voice:left", WsVoiceParticipantPayload>
+  | WsEnvelope<"voice:signal", WsVoiceSignalPayload>;

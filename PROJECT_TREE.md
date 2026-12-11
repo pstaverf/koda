@@ -23,6 +23,7 @@
       - `privacy.ts`
       - `profile.ts`
       - `sessions.ts`
+      - `push.ts`
       - `ws.ts`
   - `apps/server/`
     - `package.json`
@@ -48,6 +49,9 @@
       - `privacy-last-seen.test.ts`
       - `friends.test.ts`
       - `blocks.test.ts`
+      - `webpush.test.ts`
+      - `push-service.test.ts`
+      - `shield.test.ts`
     - `src/`
       - `index.ts`
       - `app.ts`
@@ -63,6 +67,7 @@
       - `lib/cookies.ts`
       - `lib/guards.ts`
       - `lib/rateLimit.ts`
+      - `lib/shield.ts`
       - `lib/turnstile.ts`
       - `lib/time.ts`
       - `mail/mailer.ts`
@@ -123,6 +128,7 @@
       - `api/media.ts`
       - `api/friends.ts`
       - `api/chats.ts`
+      - `api/push.ts`
       - `api/blocks.ts`
       - `api/privacy.ts`
       - `api/sessions.ts`
@@ -266,6 +272,14 @@
 - `presence:pg_write:{user_id}` — ограничение записи last_seen_at в PostgreSQL при авторизации WebSocket, SET NX, TTL 30 с
 - `ws:user:{user_id}` — канал Pub/Sub для событий WebSocket конкретного пользователя
 - `ws:presence` — канал Pub/Sub смены статуса присутствия `{ userId }`, каждый экземпляр рассылает presence:update своим подписчикам
+
+## Уведомления
+
+- Web Push работает без внешних сервисов: сервер сам подписывает VAPID JWT и шифрует полезную нагрузку (`aes128gcm`).
+- Ключи задаются в `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` и `VAPID_SUBJECT`. Без пары ключей уведомления выключены, остальное работает.
+- Подписки браузера хранятся в `push_subscriptions`; `POST /api/v1/push/subscribe` сохраняет их, `POST /api/v1/push/unsubscribe` удаляет, `GET /api/v1/push/config` отдаёт публичный ключ.
+- После нового сообщения сервер отправляет push только тем участникам, у кого нет активного WebSocket-присутствия. Ответы 404 и 410 удаляют устаревшую подписку.
+- Service worker показывает уведомление и открывает `/chats?c=<conversationId>` по клику. Разрешение включается в настройках, раздел «Приложение».
 
 ## Запуск
 

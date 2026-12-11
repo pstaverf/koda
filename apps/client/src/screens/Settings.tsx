@@ -1,9 +1,10 @@
 import type { PrivacySettings } from "@koda/shared/privacy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, KeyRound, LifeBuoy, Moon, ShieldCheck, Sun } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Bell, CircleCheck, Download, KeyRound, LifeBuoy, Moon, ShieldCheck, Sun, WifiOff } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { fetchNewsChannel } from "../api/chats.js";
+import { fetchPushConfig, removePushSubscription, savePushSubscription } from "../api/push.js";
 import { fetchPrivacy, updatePrivacy } from "../api/privacy.js";
 import { ApiError } from "../api/http.js";
 import { logoutAll } from "../api/auth.js";
@@ -16,12 +17,31 @@ import { GlassToggle } from "../components/GlassToggle.js";
 import { paths } from "../routes.js";
 import { errorText, strings, type ClientErrorCode } from "../strings.js";
 import { useAppearanceStore, type ThemePreference } from "../store/appearance.js";
+import { usePwaStore } from "../store/pwa.js";
 import { useSessionStore } from "../store/session.js";
 import { toast } from "../store/toasts.js";
 
 type Audience = "all" | "friends" | "nobody";
 
 const failureCode = (failure: Error): ClientErrorCode => (failure instanceof ApiError ? failure.code : "UNKNOWN_ERROR");
+
+type PushState = "unknown" | "off" | "on" | "blocked" | "unsupported";
+
+const pushSupported = (): boolean =>
+  typeof window !== "undefined" &&
+  "serviceWorker" in navigator &&
+  "PushManager" in window &&
+  "Notification" in window;
+
+const applicationServerKey = (value: string): Uint8Array<ArrayBuffer> => {
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const raw = window.atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let index = 0; index < raw.length; index += 1) {
+    bytes[index] = raw.charCodeAt(index);
+  }
+  return bytes;
+};
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
   { value: "system", label: strings.settings.themeSystem },
@@ -91,9 +111,33 @@ export const Settings = () => {
   const setTransparency = useAppearanceStore((state) => state.setTransparency);
   const setMotion = useAppearanceStore((state) => state.setMotion);
   const setTextScale = useAppearanceStore((state) => state.setTextScale);
+  const installed = usePwaStore((state) => state.installed);
+  const installAvailable = usePwaStore((state) => state.installAvailable);
+  const offline = usePwaStore((state) => state.offline);
+  const install = usePwaStore((state) => state.install);
   const [secret, setSecret] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const [pushState, setPushState] = useState<PushState>("unknown");
+  const [pushBusy, setPushBusy] = useState(false);
 
+  useEffect(() => {
+    if (!pushSupported()) {
+      setPushState("unsupported");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setPushState("blocked");
+      return;
+    }
+    void navigator.serviceWorker.ready
+      .then(async (worker) => {
+        const subscription = await worker.pushManager.getSubscription();
+        setPushState(subscription === null ? "off" : "on");
+      })
+      .catch(() => setPushState("off"));
+  }, []);
+
+  const pushConfig = useQuery({ queryKey: ["push-config"], queryFn: fetchPushConfig });
   const privacy = useQuery({ queryKey: ["privacy"], queryFn: fetchPrivacy });
   const news = useQuery({ queryKey: ["news"], queryFn: fetchNewsChannel });
   const twoFactor = useQuery({ queryKey: ["two-factor"], queryFn: fetchTwoFactorState });
@@ -145,8 +189,88 @@ export const Settings = () => {
     }
   };
 
+  const installApp = async (): Promise<void> => {
+    const outcome = await install();
+    if (outcome === "accepted") {
+      toast.success(strings.pwa.installAccepted);
+    }
+    if (outcome === "dismissed") {
+      toast.info(strings.pwa.installDismissed);
+    }
+  };
+
+  const enablePush = async (): Promise<void> => {
+    if (!pushSupported()) {
+      setPushState("unsupported");
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushState(permission === "denied" ? "blocked" : "off");
+        toast.error(strings.push.denied);
+        return;
+      }
+      const config = pushConfig.data ?? (await fetchPushConfig());
+      if (!config.enabled || config.publicKey === null) {
+        toast.error(strings.push.unavailable);
+        return;
+      }
+      const worker = await navigator.serviceWorker.ready;
+      const existing = await worker.pushManager.getSubscription();
+      const subscription =
+        existing ??
+        (await worker.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: applicationServerKey(config.publicKey)
+        }));
+      const json = subscription.toJSON();
+      if (json.endpoint === undefined || json.keys?.p256dh === undefined || json.keys.auth === undefined) {
+        throw new Error("invalid subscription");
+      }
+      await savePushSubscription({ endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth });
+      setPushState("on");
+      toast.success(strings.push.enabled);
+    } catch (failure) {
+      toast.error(errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR"));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const disablePush = async (): Promise<void> => {
+    setPushBusy(true);
+    try {
+      const worker = await navigator.serviceWorker.ready;
+      const subscription = await worker.pushManager.getSubscription();
+      if (subscription !== null) {
+        await removePushSubscription(subscription.endpoint);
+        await subscription.unsubscribe();
+      }
+      setPushState("off");
+      toast.info(strings.push.disabled);
+    } catch (failure) {
+      toast.error(errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR"));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   const settings = privacy.data;
   const enabled = twoFactor.data?.enabled ?? false;
+  const pushReady = pushConfig.data?.enabled === true && pushConfig.data.publicKey !== null;
+  const pushHint = pushConfig.isLoading
+    ? strings.push.checking
+    : pushConfig.isError
+      ? strings.push.configUnknown
+      : !pushReady
+        ? strings.push.notConfigured
+        : pushState === "blocked"
+          ? strings.push.blocked
+          : pushState === "unsupported"
+            ? strings.push.unsupported
+            : strings.push.hint;
 
   return (
     <div className="page settings-page">
@@ -196,6 +320,54 @@ export const Settings = () => {
         <div className="settings-note">
           {theme === "light" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
           <span>{strings.settings.subtitle}</span>
+        </div>
+      </GlassPanel>
+
+      <GlassPanel className="settings-section">
+        <h2 className="title-3">
+          <Download size={18} strokeWidth={1.9} aria-hidden="true" /> {strings.pwa.title}
+        </h2>
+        {installed ? (
+          <div className="settings-row">
+            <span className="settings-row-label">
+              {strings.pwa.installed}
+              <span className="settings-row-hint text-tertiary">{strings.pwa.installedHint}</span>
+            </span>
+            <CircleCheck size={20} strokeWidth={1.9} className="settings-ok" aria-hidden="true" />
+          </div>
+        ) : (
+          <div className="settings-row">
+            <span className="settings-row-label">
+              {strings.pwa.install}
+              <span className="settings-row-hint text-tertiary">
+                {installAvailable ? strings.pwa.installHint : strings.pwa.unavailableHint}
+              </span>
+            </span>
+            {installAvailable ? (
+              <GlassButton variant="ghost" onClick={() => void installApp()}>
+                {strings.pwa.installAction}
+              </GlassButton>
+            ) : null}
+          </div>
+        )}
+        <GlassToggle
+          checked={pushState === "on"}
+          disabled={
+            pushBusy || pushState === "unknown" || pushState === "blocked" || pushState === "unsupported" || (!pushReady && pushState !== "on")
+          }
+          label={strings.push.title}
+          description={pushHint}
+          onChange={(checked) => {
+            if (checked) {
+              void enablePush();
+            } else {
+              void disablePush();
+            }
+          }}
+        />
+        <div className="settings-note">
+          {pushState === "on" ? <Bell size={15} aria-hidden="true" /> : <WifiOff size={15} aria-hidden="true" />}
+          <span>{offline ? strings.pwa.offline : strings.pwa.offlineHint}</span>
         </div>
       </GlassPanel>
 

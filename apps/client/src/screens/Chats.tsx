@@ -1,5 +1,5 @@
-import type { ChatConversation, ChatMessage, ChatMessagesPage, ChatSearchHit } from "@koda/shared/chats";
-import { CHAT_MESSAGE_MAX_LENGTH } from "@koda/shared/chats";
+import type { ChatConversation, ChatMessage, ChatMessagesPage, ChatSearchHit, StickerId } from "@koda/shared/chats";
+import { CHAT_MESSAGE_MAX_LENGTH, CHAT_STICKERS } from "@koda/shared/chats";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -13,13 +13,22 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  Pencil,
   Phone,
   PhoneOff,
+  Pin,
+  PinOff,
   Plus,
+  Reply,
+  Settings,
+  Shield,
+  UserMinus,
   Video,
   VideoOff,
+  Volume2,
   Search,
   SendHorizonal,
+  Smile,
   Trash2,
   Users,
   X
@@ -30,14 +39,26 @@ import { uploadChatMedia, uploadVoiceMessage } from "../api/media.js";
 import {
   createChannel,
   createSpace,
+  createSpaceInvite,
+  deleteSpace,
+  editMessage,
   fetchChats,
+  fetchMessageHistory,
   fetchMessages,
+  fetchPinnedMessages,
+  fetchSpaceInvites,
+  fetchSpaceMembers,
   joinSpace,
+  kickSpaceMember,
   markRead,
   openDm,
+  pinMessage,
+  revokeSpaceInvite,
   searchChats,
   sendMessage,
-  toggleReaction
+  setSpaceMemberRole,
+  toggleReaction,
+  transferSpaceOwnership
 } from "../api/chats.js";
 import { ApiError } from "../api/http.js";
 import { AdminBadge } from "../components/AdminBadge.js";
@@ -54,11 +75,28 @@ import { usePresenceStore } from "../store/presence.js";
 import { useSessionStore } from "../store/session.js";
 import { useTypingStore } from "../store/typing.js";
 import { useCallStore } from "../store/call.js";
+import { useVoiceChannelStore } from "../store/voiceChannel.js";
+import { startVoiceRecording, stopVoice, type VoiceRecorderController } from "../lib/voice.js";
 import { toast } from "../store/toasts.js";
 import { notifyTyping } from "../ws/connection.js";
 import { useWsStore } from "../ws/store.js";
 
-type Dialog = "space" | "channel" | "join" | "dm" | null;
+type Dialog = "space" | "channel" | "join" | "dm" | "settings" | null;
+
+const STICKER_ART: Record<StickerId, { emoji: string; label: string }> = {
+  wave: { emoji: "👋", label: "Привет" },
+  party: { emoji: "🎉", label: "Праздник" },
+  heart: { emoji: "💖", label: "Любовь" },
+  fire: { emoji: "🔥", label: "Огонь" },
+  laugh: { emoji: "😂", label: "Смех" },
+  cool: { emoji: "😎", label: "Круто" },
+  sleep: { emoji: "😴", label: "Спокойной ночи" },
+  rocket: { emoji: "🚀", label: "Поехали" },
+  star: { emoji: "⭐", label: "Звезда" },
+  coffee: { emoji: "☕", label: "Кофе" },
+  cat: { emoji: "😺", label: "Кот" },
+  fox: { emoji: "🦊", label: "Лис" }
+};
 
 const KodaMark3D = lazy(() => import("../components/KodaMark3D.js"));
 
@@ -77,6 +115,22 @@ const voiceDurationLabel = (durationMs: number | null): string => {
   const seconds = Math.max(0, Math.round((durationMs ?? 0) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
+const replyExcerpt = (message: ChatMessage): string => {
+  if (message.kind === "sticker") {
+    return "Стикер";
+  }
+  if (message.kind === "voice") {
+    return "Голосовое сообщение";
+  }
+  if (message.kind === "image") {
+    return "Фото";
+  }
+  if (message.kind === "video") {
+    return "Видео";
+  }
+  return message.body;
+};
+
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
 
 const dayLabel = (value: Date): string => {
@@ -98,16 +152,136 @@ const sameDay = (left: Date, right: Date): boolean =>
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢"];
 
+const VoicePlayer = ({
+  message,
+  active,
+  onActiveChange
+}: {
+  message: ChatMessage;
+  active: boolean;
+  onActiveChange: (active: boolean) => void;
+}) => {
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [duration, setDuration] = useState((message.audioDurationMs ?? 0) / 1000);
+  const [speed, setSpeed] = useState(1);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const waveform = message.audioWaveform ?? [];
+
+  useEffect(() => {
+    if (!active && playing) {
+      audioRef.current?.pause();
+      setPlaying(false);
+    }
+  }, [active, playing]);
+
+  useEffect(() => {
+    const audio = new Audio(message.audioUrl ?? "");
+    audioRef.current = audio;
+    audio.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(audio.duration)) {
+        setDuration(audio.duration);
+      }
+    });
+    audio.addEventListener("timeupdate", () => {
+      setProgress(audio.currentTime);
+    });
+    audio.addEventListener("ended", () => {
+      setPlaying(false);
+      setProgress(0);
+      onActiveChange(false);
+    });
+    return () => {
+      audio.pause();
+      audio.src = "";
+    };
+  }, [message.audioUrl, onActiveChange]);
+
+  useEffect(() => {
+    if (audioRef.current !== null) {
+      audioRef.current.playbackRate = speed;
+    }
+  }, [speed]);
+
+  const toggle = (): void => {
+    const audio = audioRef.current;
+    if (audio === null) {
+      return;
+    }
+    if (playing) {
+      audio.pause();
+      setPlaying(false);
+      onActiveChange(false);
+    } else {
+      onActiveChange(true);
+      void audio.play();
+      setPlaying(true);
+    }
+  };
+
+  const seek = (event: { currentTarget: HTMLDivElement; clientX: number }): void => {
+    const audio = audioRef.current;
+    if (audio === null || duration <= 0) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    audio.currentTime = ratio * duration;
+    setProgress(audio.currentTime);
+  };
+
+  const cycleSpeed = (): void => {
+    setSpeed((current) => (current === 1 ? 1.5 : current === 1.5 ? 2 : 1));
+  };
+
+  return (
+    <div className="chat-voice">
+      <button type="button" className="chat-voice-play" onClick={toggle} aria-label={playing ? "Пауза" : "Воспроизвести"}>
+        {playing ? "⏸" : "▶"}
+      </button>
+      <div className="chat-voice-wave" onClick={seek} role="slider" aria-valuemin={0} aria-valuemax={duration} aria-valuenow={progress}>
+        {(waveform.length > 0 ? waveform : new Array<number>(48).fill(0.2)).map((value, index) => {
+          const threshold = duration > 0 ? progress / duration : 0;
+          const filled = index / 48 <= threshold;
+          return <span key={index} className={filled ? "is-filled" : undefined} style={{ height: `${Math.max(2, value * 28)}px` }} />;
+        })}
+      </div>
+      <span className="chat-voice-time">
+        {voiceDurationLabel(progress * 1000)} / {voiceDurationLabel(duration * 1000)}
+      </span>
+      <button type="button" className="chat-voice-speed" onClick={cycleSpeed}>
+        {speed}x
+      </button>
+    </div>
+  );
+};
+
 const MessageRow = ({
   message,
   grouped,
   mine,
-  onReact
+  replyTarget,
+  canPin,
+  onReact,
+  onReply,
+  onPin,
+  onEdit,
+  onHistory,
+  playingVoiceId,
+  onPlayVoice
 }: {
   message: ChatMessage;
   grouped: boolean;
   mine: boolean;
+  replyTarget: ChatMessage | undefined;
+  canPin: boolean;
   onReact: (messageId: string, emoji: string) => void;
+  onReply: (message: ChatMessage) => void;
+  onPin: (message: ChatMessage) => void;
+  onEdit: (message: ChatMessage) => void;
+  onHistory: (message: ChatMessage) => void;
+  playingVoiceId: string | null;
+  onPlayVoice: (id: string | null) => void;
 }) => {
   const createdAt = new Date(message.createdAt);
   return (
@@ -127,12 +301,21 @@ const MessageRow = ({
             <time dateTime={message.createdAt}>{timeFormat.format(createdAt)}</time>
           </header>
         )}
-        {message.kind === "voice" && message.audioUrl !== null ? (
-          <div className="chat-voice">
-            <span className="chat-voice-icon" aria-hidden="true">🎙</span>
-            <audio controls preload="metadata" src={message.audioUrl} />
-            <span className="chat-voice-duration">{voiceDurationLabel(message.audioDurationMs)}</span>
+        {message.replyToMessageId === null ? null : (
+          <div className="chat-reply-quote">
+            <Reply size={13} aria-hidden="true" />
+            <div>
+              <strong>{replyTarget?.author.displayName ?? "Сообщение"}</strong>
+              <span>{replyTarget === undefined ? "Сообщение недоступно" : replyExcerpt(replyTarget)}</span>
+            </div>
           </div>
+        )}
+        {message.kind === "voice" && message.audioUrl !== null ? (
+          <VoicePlayer
+            message={message}
+            active={playingVoiceId === message.id}
+            onActiveChange={(active) => onPlayVoice(active ? message.id : null)}
+          />
         ) : message.kind === "image" && message.mediaUrl !== null ? (
           <div className="chat-media">
             <img src={message.mediaUrl} alt="Фото" loading="lazy" />
@@ -141,8 +324,28 @@ const MessageRow = ({
           <div className="chat-media">
             <video controls preload="metadata" src={message.mediaUrl} />
           </div>
+        ) : message.kind === "sticker" && message.stickerId !== null ? (
+          STICKER_ART[message.stickerId] === undefined ? (
+            <p className="chat-message-text">[стикер недоступен]</p>
+          ) : (
+            <div className="chat-sticker" role="img" aria-label={STICKER_ART[message.stickerId].label}>
+              <span>{STICKER_ART[message.stickerId].emoji}</span>
+            </div>
+          )
         ) : (
-          <p className="chat-message-text">{message.body}</p>
+          <div className="chat-message-text-wrap">
+            <p className="chat-message-text">{message.body}</p>
+            {message.editedAt === null ? null : (
+              <button
+                type="button"
+                className="chat-edited-badge"
+                title="Показать историю изменений"
+                onClick={() => onHistory(message)}
+              >
+                изменено
+              </button>
+            )}
+          </div>
         )}
         {message.reactions.length > 0 ? (
           <div className="chat-reactions">
@@ -159,6 +362,33 @@ const MessageRow = ({
             ))}
           </div>
         ) : null}
+        <div className="chat-message-actions">
+          <button type="button" className="chat-action" aria-label="Ответить" title="Ответить" onClick={() => onReply(message)}>
+            <Reply size={14} aria-hidden="true" />
+          </button>
+          {mine && message.kind === "text" ? (
+            <button
+              type="button"
+              className="chat-action"
+              aria-label="Изменить"
+              title="Изменить"
+              onClick={() => onEdit(message)}
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+          {canPin ? (
+            <button
+              type="button"
+              className="chat-action"
+              aria-label={message.pinnedAt === null ? "Закрепить" : "Открепить"}
+              title={message.pinnedAt === null ? "Закрепить" : "Открепить"}
+              onClick={() => onPin(message)}
+            >
+              {message.pinnedAt === null ? <Pin size={14} aria-hidden="true" /> : <PinOff size={14} aria-hidden="true" />}
+            </button>
+          ) : null}
+        </div>
         <div className="chat-reaction-add">
           {QUICK_REACTIONS.map((emoji) => (
             <button
@@ -177,9 +407,32 @@ const MessageRow = ({
   );
 };
 
-const Thread = ({ page, mineId, onReact }: { page: ChatMessagesPage; mineId: string; onReact: (messageId: string, emoji: string) => void }) => {
+const Thread = ({
+  page,
+  mineId,
+  onReact,
+  onReply,
+  onPin,
+  onEdit,
+  onHistory,
+  canPin,
+  playingVoiceId,
+  onPlayVoice
+}: {
+  page: ChatMessagesPage;
+  mineId: string;
+  onReact: (messageId: string, emoji: string) => void;
+  onReply: (message: ChatMessage) => void;
+  onPin: (message: ChatMessage) => void;
+  onEdit: (message: ChatMessage) => void;
+  onHistory: (message: ChatMessage) => void;
+  canPin: boolean;
+  playingVoiceId: string | null;
+  onPlayVoice: (id: string | null) => void;
+}) => {
   const bottomRef = useRef<HTMLDivElement>(null);
   const messageCount = page.messages.length;
+  const byId = new Map(page.messages.map((message) => [message.id, message]));
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -212,7 +465,20 @@ const Thread = ({ page, mineId, onReact }: { page: ChatMessagesPage; mineId: str
         return (
           <div key={message.id}>
             {showDay ? <div className="chat-day">{dayLabel(createdAt)}</div> : null}
-            <MessageRow message={message} grouped={grouped} mine={message.author.id === mineId} onReact={onReact} />
+            <MessageRow
+              message={message}
+              grouped={grouped}
+              mine={message.author.id === mineId}
+              replyTarget={message.replyToMessageId === null ? undefined : byId.get(message.replyToMessageId)}
+              canPin={canPin}
+              onReact={onReact}
+              onReply={onReply}
+              onPin={onPin}
+              onEdit={onEdit}
+              onHistory={onHistory}
+              playingVoiceId={playingVoiceId}
+              onPlayVoice={onPlayVoice}
+            />
           </div>
         );
       })}
@@ -288,26 +554,37 @@ export const Chats = () => {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [spaceName, setSpaceName] = useState("");
   const [channelName, setChannelName] = useState("");
+  const [channelKind, setChannelKind] = useState<"text" | "voice">("text");
+  const [voiceChannelId, setVoiceChannelId] = useState<string | null>(null);
+  const voiceChannel = useVoiceChannelStore();
   const [invite, setInvite] = useState("");
   const [publicId, setPublicId] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordMs, setRecordMs] = useState(0);
+  const [recordWaveform, setRecordWaveform] = useState<number[]>([]);
   const [voicePending, setVoicePending] = useState(false);
+  const [preview, setPreview] = useState<{ blob: Blob; durationMs: number; waveform: number[] } | null>(null);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [historyMessage, setHistoryMessage] = useState<ChatMessage | null>(null);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"members" | "invites" | "danger">("members");
+  const [inviteMaxUses, setInviteMaxUses] = useState("");
+  const [inviteExpiryDays, setInviteExpiryDays] = useState("7");
+  const [transferTo, setTransferTo] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const recorderControllerRef = useRef<VoiceRecorderController | null>(null);
   const [mediaPending, setMediaPending] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const call = useCallStore();
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordStreamRef = useRef<MediaStream | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordStartedRef = useRef(0);
-  const recordDiscardRef = useRef(false);
-  const recordTimerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const chats = useQuery({ queryKey: ["chats"], queryFn: fetchChats });
@@ -328,6 +605,32 @@ export const Chats = () => {
     enabled: searchTerm.length >= 2
   });
 
+  const membersQuery = useQuery({
+    queryKey: ["space-members", activeSpace?.id],
+    queryFn: () => fetchSpaceMembers(activeSpace?.id ?? ""),
+    enabled: dialog === "settings" && activeSpace !== null
+  });
+
+  const pinnedQuery = useQuery({
+    queryKey: ["chat-pinned", conversationId],
+    queryFn: () => fetchPinnedMessages(conversationId ?? ""),
+    enabled: conversationId !== null && pinnedOpen
+  });
+
+  const historyQuery = useQuery({
+    queryKey: ["chat-history", conversationId, historyMessage?.id],
+    queryFn: () => fetchMessageHistory(conversationId ?? "", historyMessage?.id ?? ""),
+    enabled: conversationId !== null && historyMessage !== null
+  });
+  const historyFailure = historyQuery.error === null ? null : failureCode(historyQuery.error);
+
+  const invitesQuery = useQuery({
+    queryKey: ["space-invites", activeSpace?.id],
+    queryFn: () => fetchSpaceInvites(activeSpace?.id ?? ""),
+    enabled:
+      dialog === "settings" && settingsTab === "invites" && activeSpace !== null && activeSpace.role !== "member"
+  });
+
   useEffect(() => {
     setActiveConversation(conversationId);
     return () => setActiveConversation(null);
@@ -339,6 +642,13 @@ export const Chats = () => {
     }
     void markRead(conversationId).then(() => queryClient.invalidateQueries({ queryKey: ["chats"] }));
   }, [conversationId, queryClient]);
+
+  useEffect(() => {
+    setReplyTo(null);
+    setEditing(null);
+    setHistoryMessage(null);
+    setPinnedOpen(false);
+  }, [conversationId]);
 
   const activeConversation: ChatConversation | null = useMemo(() => {
     if (conversationId === null) {
@@ -435,10 +745,11 @@ export const Chats = () => {
   });
 
   const createChannelMutation = useMutation({
-    mutationFn: () => createChannel(activeSpace?.id ?? "", channelName),
+    mutationFn: () => createChannel(activeSpace?.id ?? "", channelName, channelKind),
     onSuccess: async (channel) => {
       setDialog(null);
       setChannelName("");
+      setChannelKind("text");
       toast.success(strings.chat.createdChannel);
       await afterConversationListChange(channel.id);
     },
@@ -468,16 +779,122 @@ export const Chats = () => {
     onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
   });
 
+  const editMutation = useMutation({
+    mutationFn: (payload: { messageId: string; body: string }) =>
+      editMessage(conversationId ?? "", payload.messageId, payload.body),
+    onSuccess: async (message) => {
+      setEditing(null);
+      setDraft("");
+      queryClient.setQueryData<ChatMessagesPage>(["chat-messages", message.conversationId], (current) =>
+        current === undefined
+          ? current
+          : { ...current, messages: current.messages.map((item) => (item.id === message.id ? message : item)) }
+      );
+      await queryClient.invalidateQueries({ queryKey: ["chat-pinned", conversationId] });
+      toast.success("Сообщение изменено");
+      textareaRef.current?.focus();
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const pinMutation = useMutation({
+    mutationFn: (payload: { messageId: string; pinned: boolean }) =>
+      pinMessage(conversationId ?? "", payload.messageId, payload.pinned),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["chat-messages", conversationId] });
+      await queryClient.invalidateQueries({ queryKey: ["chat-pinned", conversationId] });
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const refreshSpace = async (): Promise<void> => {
+    await queryClient.invalidateQueries({ queryKey: ["space-members", activeSpace?.id] });
+    await queryClient.invalidateQueries({ queryKey: ["space-invites", activeSpace?.id] });
+    await queryClient.invalidateQueries({ queryKey: ["chats"] });
+  };
+
+  const roleMutation = useMutation({
+    mutationFn: (payload: { userId: string; role: "admin" | "member" }) =>
+      setSpaceMemberRole(activeSpace?.id ?? "", payload.userId, payload.role),
+    onSuccess: async () => {
+      toast.success("Роль обновлена");
+      await refreshSpace();
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const kickMutation = useMutation({
+    mutationFn: (userId: string) => kickSpaceMember(activeSpace?.id ?? "", userId),
+    onSuccess: async () => {
+      toast.success("Участник удалён");
+      await refreshSpace();
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const inviteCreateMutation = useMutation({
+    mutationFn: () => {
+      const days = Number(inviteExpiryDays);
+      return createSpaceInvite(activeSpace?.id ?? "", {
+        maxUses: inviteMaxUses.trim().length === 0 ? null : Number(inviteMaxUses),
+        expiresAt: days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null
+      });
+    },
+    onSuccess: async (result) => {
+      toast.success(`Приглашение ${result.code} создано`);
+      setInviteMaxUses("");
+      await refreshSpace();
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const inviteRevokeMutation = useMutation({
+    mutationFn: (code: string) => revokeSpaceInvite(activeSpace?.id ?? "", code),
+    onSuccess: async () => {
+      toast.success("Приглашение отозвано");
+      await refreshSpace();
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const transferMutation = useMutation({
+    mutationFn: () => transferSpaceOwnership(activeSpace?.id ?? "", transferTo),
+    onSuccess: async () => {
+      toast.success("Владение передано");
+      setTransferTo("");
+      setDialog(null);
+      await queryClient.invalidateQueries({ queryKey: ["chats"] });
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
+  const deleteSpaceMutation = useMutation({
+    mutationFn: () => deleteSpace(activeSpace?.id ?? ""),
+    onSuccess: async () => {
+      toast.success("Пространство удалено");
+      setDeleteConfirm("");
+      setDialog(null);
+      setSpaceChoice(null);
+      clearSelection();
+      await queryClient.invalidateQueries({ queryKey: ["chats"] });
+    },
+    onError: (failure: Error) => toast.error(errorText(failureCode(failure)))
+  });
+
   const send = useMutation({
     mutationFn: (payload: {
       body?: string;
       audioKey?: string;
       audioDurationMs?: number;
+      audioWaveform?: number[];
+      replyToMessageId?: string;
       mediaKey?: string;
       mediaKind?: "image" | "video";
+      stickerId?: string;
     }) => sendMessage(conversationId ?? "", payload),
     onSuccess: (message) => {
       setDraft("");
+      setReplyTo(null);
       queryClient.setQueryData<ChatMessagesPage>(["chat-messages", message.conversationId], (current) =>
         current === undefined || current.messages.some((item) => item.id === message.id)
           ? current
@@ -491,29 +908,48 @@ export const Chats = () => {
 
   const submitMessage = (): void => {
     const body = draft.trim();
-    if (body.length === 0 || conversationId === null || send.isPending) {
+    if (body.length === 0 || conversationId === null) {
       return;
     }
-    send.mutate({ body });
-  };
-
-  const stopRecordStream = (): void => {
-    recordStreamRef.current?.getTracks().forEach((track) => track.stop());
-    recordStreamRef.current = null;
-    if (recordTimerRef.current !== null) {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
+    if (editing !== null) {
+      if (body === editing.body) {
+        setEditing(null);
+        setDraft("");
+        return;
+      }
+      if (!editMutation.isPending) {
+        editMutation.mutate({ messageId: editing.id, body });
+      }
+      return;
     }
+    if (send.isPending) {
+      return;
+    }
+    send.mutate(replyTo === null ? { body } : { body, replyToMessageId: replyTo.id });
   };
 
-  const uploadVoice = async (blob: Blob, durationMs: number): Promise<void> => {
+  const startEditing = (message: ChatMessage): void => {
+    setEditing(message);
+    setDraft(message.body);
+    setReplyTo(null);
+    setStickerOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const cancelEditing = (): void => {
+    setEditing(null);
+    setDraft("");
+  };
+
+  const uploadVoice = async (blob: Blob, durationMs: number, waveform: number[]): Promise<void> => {
     if (blob.size === 0) {
       return;
     }
     setVoicePending(true);
     try {
       const uploaded = await uploadVoiceMessage(blob);
-      send.mutate({ audioKey: uploaded.audioKey, audioDurationMs: Math.min(durationMs, 300000) });
+      send.mutate({ audioKey: uploaded.audioKey, audioDurationMs: Math.min(durationMs, 300000), audioWaveform: waveform });
+      setPreview(null);
     } catch (failure) {
       toast.error(errorText(failure instanceof Error ? failureCode(failure) : "UNKNOWN_ERROR"));
     } finally {
@@ -521,81 +957,69 @@ export const Chats = () => {
     }
   };
 
-  const startRecording = async (): Promise<void> => {
-    if (recording || voicePending) {
+  const startRecording = (): void => {
+    if (recording || voicePending || preview !== null) {
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((type) =>
-        MediaRecorder.isTypeSupported(type)
-      );
-      const recorder = new MediaRecorder(stream, preferred === undefined ? undefined : { mimeType: preferred });
-      recordChunksRef.current = [];
-      recordDiscardRef.current = false;
-      recordStartedRef.current = Date.now();
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          recordChunksRef.current.push(event.data);
-        }
-      };
-      recorder.onstop = () => {
-        const duration = Date.now() - recordStartedRef.current;
-        const chunks = recordChunksRef.current;
-        recordChunksRef.current = [];
-        stopRecordStream();
-        if (recordDiscardRef.current || duration < 400 || chunks.length === 0) {
-          setRecordMs(0);
-          return;
-        }
-        void uploadVoice(new Blob(chunks, { type: recorder.mimeType }), duration);
+    setRecording(true);
+    setRecordMs(0);
+    setRecordWaveform([]);
+    startVoiceRecording({
+      onTick: (ms) => setRecordMs(ms),
+      onWaveform: (samples) => setRecordWaveform(samples),
+      onReady: (controller) => {
+        recorderControllerRef.current = controller;
+      },
+      onFinish: (result) => {
+        recorderControllerRef.current = null;
+        setRecording(false);
         setRecordMs(0);
-      };
-      recorder.start(200);
-      recorderRef.current = recorder;
-      recordStreamRef.current = stream;
-      setRecording(true);
-      setRecordMs(0);
-      recordTimerRef.current = window.setInterval(() => {
-        const elapsed = Date.now() - recordStartedRef.current;
-        setRecordMs(elapsed);
-        if (elapsed >= 300000) {
-          recorderRef.current?.stop();
-          setRecording(false);
+        if (result !== null) {
+          setPreview(result);
         }
-      }, 200);
-    } catch {
-      toast.error(strings.chat.voiceDenied);
-    }
+      },
+      onError: (error) => {
+        recorderControllerRef.current = null;
+        setRecording(false);
+        setRecordMs(0);
+        const name = error instanceof DOMException ? error.name : "";
+        if (name === "NotAllowedError") {
+          toast.error("Разрешите доступ к микрофону в настройках браузера");
+        } else if (name === "NotFoundError") {
+          toast.error("Микрофон не найден");
+        } else {
+          toast.error(strings.chat.voiceDenied);
+        }
+      }
+    });
   };
 
-  const finishRecording = (discard: boolean): void => {
-    recordDiscardRef.current = discard;
-    const recorder = recorderRef.current;
-    recorderRef.current = null;
+  const cancelRecording = (): void => {
+    recorderControllerRef.current?.cancel();
+    recorderControllerRef.current = null;
     setRecording(false);
-    if (recorder !== null && recorder.state !== "inactive") {
-      recorder.stop();
-    } else {
-      stopRecordStream();
-      setRecordMs(0);
-    }
+    setRecordMs(0);
+    setRecordWaveform([]);
+  };
+
+  const stopRecording = (): void => {
+    recorderControllerRef.current?.stop();
   };
 
   useEffect(
     () => () => {
-      recordDiscardRef.current = true;
-      const recorder = recorderRef.current;
-      if (recorder !== null && recorder.state !== "inactive") {
-        recorder.stop();
-      }
-      recordStreamRef.current?.getTracks().forEach((track) => track.stop());
-      if (recordTimerRef.current !== null) {
-        window.clearInterval(recordTimerRef.current);
-      }
+      recorderControllerRef.current?.cancel();
+      stopVoice();
     },
     []
   );
+
+  const handlePin = (message: ChatMessage): void => {
+    if (conversationId === null || pinMutation.isPending) {
+      return;
+    }
+    pinMutation.mutate({ messageId: message.id, pinned: message.pinnedAt === null });
+  };
 
   const copyInvite = async (): Promise<void> => {
     if (activeSpace === null) {
@@ -615,9 +1039,52 @@ export const Chats = () => {
     if (conversationId === null) {
       return;
     }
+    queryClient.setQueryData<ChatMessagesPage>(["chat-messages", conversationId], (current) => {
+      if (current === undefined) {
+        return current;
+      }
+      return {
+        ...current,
+        messages: current.messages.map((message) => {
+          if (message.id !== messageId) {
+            return message;
+          }
+          const existing = message.reactions.find((reaction) => reaction.emoji === emoji);
+          if (existing !== undefined) {
+            if (existing.mine) {
+              const nextCount = existing.count - 1;
+              return {
+                ...message,
+                reactions:
+                  nextCount <= 0
+                    ? message.reactions.filter((reaction) => reaction.emoji !== emoji)
+                    : message.reactions.map((reaction) =>
+                        reaction.emoji === emoji ? { ...reaction, count: nextCount, mine: false } : reaction
+                      )
+              };
+            }
+            return {
+              ...message,
+              reactions: message.reactions.map((reaction) =>
+                reaction.emoji === emoji ? { ...reaction, count: reaction.count + 1, mine: true } : reaction
+              )
+            };
+          }
+          if (message.reactions.length >= 20) {
+            return message;
+          }
+          return {
+            ...message,
+            reactions: [...message.reactions, { emoji, count: 1, mine: true }]
+          };
+        })
+      };
+    });
     void toggleReaction(conversationId, messageId, emoji)
-      .then(() => queryClient.invalidateQueries({ queryKey: ["chat-messages", conversationId] }))
-      .catch(() => toast.error(strings.common.retry));
+      .catch(() => {
+        toast.error(strings.common.retry);
+        void queryClient.invalidateQueries({ queryKey: ["chat-messages", conversationId] });
+      });
   };
 
   const handleFileChange = async (event: { target: { files: FileList | null } }): Promise<void> => {
@@ -644,6 +1111,10 @@ export const Chats = () => {
   const searching = searchTerm.length >= 2;
   const mineId = sessionUser?.id ?? "";
   const dmPeerOnline = presence?.status === "online";
+  const pinnedMessages = pinnedQuery.data ?? [];
+  const loadedPinnedCount = messages.data?.messages.filter((message) => message.pinnedAt !== null).length ?? 0;
+  const canPin =
+    activeConversation?.kind === "dm" || activeSpace?.role === "owner" || activeSpace?.role === "admin";
 
   return (
     <div className={["chat-layout", conversationId !== null ? "has-conversation" : null].filter(Boolean).join(" ")}>
@@ -735,15 +1206,29 @@ export const Chats = () => {
                 <span className="text-tertiary text-mono">#{activeSpace?.inviteCode ?? "—"}</span>
                 <h2 className="title-3">{activeSpace?.name ?? strings.chat.noSpaces}</h2>
               </div>
-              <button
-                type="button"
-                className="chat-icon-button"
-                title={strings.chat.createChannel}
-                disabled={activeSpace === null}
-                onClick={() => setDialog("channel")}
-              >
-                <Plus size={20} strokeWidth={2} aria-hidden="true" />
-              </button>
+              <div className="chat-list-actions">
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  title={strings.chat.createChannel}
+                  disabled={activeSpace === null}
+                  onClick={() => setDialog("channel")}
+                >
+                  <Plus size={20} strokeWidth={2} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  title="Настройки пространства"
+                  disabled={activeSpace === null}
+                  onClick={() => {
+                    setSettingsTab("members");
+                    setDialog("settings");
+                  }}
+                >
+                  <Settings size={19} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              </div>
             </>
           ) : (
             <div className="chat-list-title">
@@ -784,20 +1269,34 @@ export const Chats = () => {
               {currentChannels.length === 0 ? (
                 <p className="chat-section-empty">{strings.chat.noSpaces}</p>
               ) : (
-                currentChannels.map((channel) => (
-                  <button
-                    key={channel.id}
-                    type="button"
-                    className={["chat-channel", channel.id === conversationId ? "is-active" : null]
-                      .filter(Boolean)
-                      .join(" ")}
-                    onClick={() => select(channel.id)}
-                  >
-                    <Hash size={17} strokeWidth={1.8} aria-hidden="true" />
-                    <span className="chat-channel-name">{channel.name}</span>
-                    {channel.unreadCount > 0 ? <span className="chat-unread">{channel.unreadCount}</span> : null}
-                  </button>
-                ))
+                currentChannels.map((channel) =>
+                  channel.kind === "voice" ? (
+                    <button
+                      key={channel.id}
+                      type="button"
+                      className={["chat-channel", "chat-channel-voice", voiceChannelId === channel.id ? "is-active" : null]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onClick={() => setVoiceChannelId((current) => (current === channel.id ? null : channel.id))}
+                    >
+                      <Volume2 size={17} strokeWidth={1.8} aria-hidden="true" />
+                      <span className="chat-channel-name">{channel.name}</span>
+                    </button>
+                  ) : (
+                    <button
+                      key={channel.id}
+                      type="button"
+                      className={["chat-channel", channel.id === conversationId ? "is-active" : null]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onClick={() => select(channel.id)}
+                    >
+                      <Hash size={17} strokeWidth={1.8} aria-hidden="true" />
+                      <span className="chat-channel-name">{channel.name}</span>
+                      {channel.unreadCount > 0 ? <span className="chat-unread">{channel.unreadCount}</span> : null}
+                    </button>
+                  )
+                )
               )}
               <button
                 type="button"
@@ -912,6 +1411,19 @@ export const Chats = () => {
                 </div>
               ) : null}
 
+              {activeConversation.kind === "voice" ? null : (
+                <button
+                  type="button"
+                  className={["chat-icon-button", pinnedOpen ? "is-active" : null].filter(Boolean).join(" ")}
+                  aria-label="Закреплённые сообщения"
+                  title="Закреплённые сообщения"
+                  onClick={() => setPinnedOpen((open) => !open)}
+                >
+                  <Pin size={18} aria-hidden="true" />
+                  {loadedPinnedCount > 0 ? <span className="chat-pin-count">{loadedPinnedCount}</span> : null}
+                </button>
+              )}
+
               {searchInput.length > 0 ? (
                 <button
                   type="button"
@@ -927,6 +1439,45 @@ export const Chats = () => {
               ) : null}
             </header>
 
+            {pinnedOpen ? (
+              <div className="chat-pinned-panel">
+                <header className="chat-pinned-head">
+                  <Pin size={15} aria-hidden="true" />
+                  <strong>Закреплённые сообщения</strong>
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label={strings.common.close}
+                    onClick={() => setPinnedOpen(false)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </header>
+                {pinnedMessages.length === 0 ? (
+                  <p className="chat-section-empty">Пока ничего не закреплено</p>
+                ) : (
+                  pinnedMessages.map((message) => (
+                    <div key={message.id} className="chat-pinned-item">
+                      <div>
+                        <strong>{message.author.displayName}</strong>
+                        <span>{replyExcerpt(message)}</span>
+                      </div>
+                      {canPin ? (
+                        <button
+                          type="button"
+                          className="chat-action"
+                          aria-label="Открепить"
+                          onClick={() => handlePin(message)}
+                        >
+                          <PinOff size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : null}
+
             {messages.isPending ? (
               <div className="chat-loading">
                 <Spinner size={24} label={strings.common.loading} />
@@ -936,19 +1487,90 @@ export const Chats = () => {
                 <p className="text-secondary">{errorText("CHAT_NOT_FOUND")}</p>
               </div>
             ) : (
-              <Thread page={messages.data} mineId={mineId} onReact={handleReact} />
+              <Thread
+                page={messages.data}
+                mineId={mineId}
+                onReact={handleReact}
+                onReply={setReplyTo}
+                onPin={handlePin}
+                onEdit={startEditing}
+                onHistory={setHistoryMessage}
+                canPin={canPin}
+                playingVoiceId={playingVoiceId}
+                onPlayVoice={setPlayingVoiceId}
+              />
             )}
+
+            {stickerOpen ? (
+              <div className="chat-sticker-picker" role="listbox" aria-label="Стикеры">
+                {CHAT_STICKERS.map((stickerId) => (
+                  <button
+                    key={stickerId}
+                    type="button"
+                    className="chat-sticker-option"
+                    aria-label={STICKER_ART[stickerId].label}
+                    onClick={() => {
+                      send.mutate({ stickerId });
+                      setStickerOpen(false);
+                    }}
+                  >
+                    <span>{STICKER_ART[stickerId].emoji}</span>
+                    <small>{STICKER_ART[stickerId].label}</small>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {editing !== null ? (
+              <div className="chat-reply-preview chat-edit-preview">
+                <Pencil size={15} aria-hidden="true" />
+                <div>
+                  <strong>Редактирование</strong>
+                  <span>{editing.body}</span>
+                </div>
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label="Отменить редактирование"
+                  onClick={cancelEditing}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
+
+            {replyTo !== null ? (
+              <div className="chat-reply-preview">
+                <Reply size={15} aria-hidden="true" />
+                <div>
+                  <strong>{replyTo.author.displayName}</strong>
+                  <span>{replyExcerpt(replyTo)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label="Отменить ответ"
+                  onClick={() => setReplyTo(null)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
 
             {recording ? (
               <div className="chat-composer chat-recorder">
                 <span className="chat-recording-dot" aria-hidden="true" />
                 <span className="chat-recording-time">{voiceDurationLabel(recordMs)}</span>
-                <span className="chat-recording-label">{strings.chat.recording}</span>
+                <div className="chat-recording-wave">
+                  {recordWaveform.map((value, index) => (
+                    <span key={index} style={{ height: `${Math.max(2, value * 24)}px` }} />
+                  ))}
+                </div>
                 <button
                   type="button"
                   className="chat-icon-button"
                   aria-label={strings.common.cancel}
-                  onClick={() => finishRecording(true)}
+                  onClick={cancelRecording}
                 >
                   <Trash2 size={18} aria-hidden="true" />
                 </button>
@@ -958,7 +1580,33 @@ export const Chats = () => {
                   icon={SendHorizonal}
                   iconOnly
                   aria-label={strings.chat.sendVoice}
-                  onClick={() => finishRecording(false)}
+                  onClick={stopRecording}
+                />
+              </div>
+            ) : preview !== null ? (
+              <div className="chat-composer chat-recorder">
+                <span className="chat-recording-time">{voiceDurationLabel(preview.durationMs)}</span>
+                <div className="chat-recording-wave">
+                  {preview.waveform.map((value, index) => (
+                    <span key={index} style={{ height: `${Math.max(2, value * 24)}px` }} />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label={strings.common.cancel}
+                  onClick={() => setPreview(null)}
+                >
+                  <Trash2 size={18} aria-hidden="true" />
+                </button>
+                <GlassButton
+                  type="button"
+                  variant="primary"
+                  icon={SendHorizonal}
+                  iconOnly
+                  aria-label={strings.chat.sendVoice}
+                  loading={voicePending}
+                  onClick={() => void uploadVoice(preview.blob, preview.durationMs, preview.waveform)}
                 />
               </div>
             ) : (
@@ -988,6 +1636,17 @@ export const Chats = () => {
                     <Paperclip size={20} aria-hidden="true" />
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label="Стикеры"
+                  title="Стикеры"
+                  aria-expanded={stickerOpen}
+                  disabled={send.isPending}
+                  onClick={() => setStickerOpen((open) => !open)}
+                >
+                  <Smile size={20} aria-hidden="true" />
+                </button>
                 {draft.trim().length === 0 ? (
                   <button
                     type="button"
@@ -1005,7 +1664,7 @@ export const Chats = () => {
                   className="chat-composer-input"
                   rows={1}
                   maxLength={CHAT_MESSAGE_MAX_LENGTH}
-                  placeholder={strings.chat.placeholder}
+                  placeholder={editing === null ? strings.chat.placeholder : "Изменить сообщение…"}
                   value={draft}
                   onChange={(event) => {
                     setDraft(event.target.value);
@@ -1027,7 +1686,7 @@ export const Chats = () => {
                   iconOnly
                   aria-label={strings.chat.send}
                   disabled={draft.trim().length === 0}
-                  loading={send.isPending || voicePending}
+                  loading={send.isPending || editMutation.isPending || voicePending}
                 />
               </form>
             )}
@@ -1089,6 +1748,22 @@ export const Chats = () => {
             aria-label={strings.chat.channelNameLabel}
             onChange={(event) => setChannelName(event.target.value)}
           />
+          <div className="chat-channel-kind">
+            <button
+              type="button"
+              className={channelKind === "text" ? "is-active" : ""}
+              onClick={() => setChannelKind("text")}
+            >
+              Текстовый
+            </button>
+            <button
+              type="button"
+              className={channelKind === "voice" ? "is-active" : ""}
+              onClick={() => setChannelKind("voice")}
+            >
+              Голосовой
+            </button>
+          </div>
         </div>
       </Modal>
 
@@ -1148,6 +1823,340 @@ export const Chats = () => {
         </div>
       </Modal>
 
+      <Modal
+        open={historyMessage !== null}
+        title="История изменений"
+        onClose={() => setHistoryMessage(null)}
+      >
+        <div className="chat-history">
+          {historyFailure !== null ? (
+            <p className="text-secondary">{errorText(historyFailure)}</p>
+          ) : historyQuery.isPending ? (
+            <Spinner size={20} label={strings.common.loading} />
+          ) : (historyQuery.data?.history ?? []).length === 0 ? (
+            <p className="text-secondary">Предыдущих версий нет</p>
+          ) : (
+            (historyQuery.data?.history ?? []).map((version, index) => {
+              const versions = historyQuery.data?.history.length ?? 0;
+              return (
+                <div key={index} className="chat-history-item">
+                  <span className="text-tertiary">
+                    {index === 0 ? "Предыдущая версия" : `Версия ${versions - index}`}
+                  </span>
+                  <p>{version}</p>
+                </div>
+              );
+            })
+          )}
+          {historyFailure === null ? (
+            <div className="chat-history-item is-current">
+              <span className="text-tertiary">Текущая версия</span>
+              <p>{historyQuery.data?.message.body ?? historyMessage?.body ?? ""}</p>
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      {activeSpace === null ? null : (
+        <Modal
+          open={dialog === "settings"}
+          title={`Пространство «${activeSpace.name}»`}
+          onClose={() => setDialog(null)}
+        >
+          <div className="space-settings">
+            <div className="chat-channel-kind space-settings-tabs">
+              <button
+                type="button"
+                className={settingsTab === "members" ? "is-active" : ""}
+                onClick={() => setSettingsTab("members")}
+              >
+                Участники
+              </button>
+              <button
+                type="button"
+                className={settingsTab === "invites" ? "is-active" : ""}
+                onClick={() => setSettingsTab("invites")}
+              >
+                Приглашения
+              </button>
+              <button
+                type="button"
+                className={settingsTab === "danger" ? "is-active" : ""}
+                onClick={() => setSettingsTab("danger")}
+              >
+                Опасная зона
+              </button>
+            </div>
+
+            {settingsTab === "members" ? (
+              <div className="space-settings-list">
+                {membersQuery.isPending ? (
+                  <Spinner size={20} label={strings.common.loading} />
+                ) : (
+                  (membersQuery.data ?? []).map((member) => (
+                    <div key={member.userId} className="space-member-row">
+                      <Avatar
+                        name={member.user.displayName}
+                        publicId={member.user.publicId}
+                        url={member.user.avatarUrl}
+                        size={32}
+                      />
+                      <div className="space-member-info">
+                        <strong>{member.user.displayName}</strong>
+                        <span className="text-tertiary">#{member.user.publicId}</span>
+                      </div>
+                      {member.role === "owner" ? (
+                        <span className="space-role-badge is-owner">
+                          <Shield size={13} aria-hidden="true" />
+                          Владелец
+                        </span>
+                      ) : activeSpace.role === "owner" ? (
+                        <>
+                          <select
+                            className="space-role-select"
+                            value={member.role}
+                            aria-label={`Роль ${member.user.displayName}`}
+                            onChange={(event) =>
+                              roleMutation.mutate({
+                                userId: member.userId,
+                                role: event.target.value === "admin" ? "admin" : "member"
+                              })
+                            }
+                          >
+                            <option value="member">Участник</option>
+                            <option value="admin">Админ</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="chat-action is-danger"
+                            aria-label="Удалить участника"
+                            disabled={kickMutation.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Удалить ${member.user.displayName} из пространства?`)) {
+                                kickMutation.mutate(member.userId);
+                              }
+                            }}
+                          >
+                            <UserMinus size={15} aria-hidden="true" />
+                          </button>
+                        </>
+                      ) : (
+                        <span className="space-role-badge">{member.role === "admin" ? "Админ" : "Участник"}</span>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : null}
+
+            {settingsTab === "invites" ? (
+              activeSpace.role === "member" ? (
+                <p className="text-secondary">Создавать приглашения могут владелец и админы.</p>
+              ) : (
+                <div className="space-settings-list">
+                  <div className="space-invite-form">
+                    <GlassInput
+                      value={inviteMaxUses}
+                      inputMode="numeric"
+                      placeholder="Лимит использований"
+                      aria-label="Лимит использований"
+                      onChange={(event) => setInviteMaxUses(event.target.value.replace(/[^0-9]/g, ""))}
+                    />
+                    <select
+                      className="space-role-select"
+                      value={inviteExpiryDays}
+                      aria-label="Срок действия"
+                      onChange={(event) => setInviteExpiryDays(event.target.value)}
+                    >
+                      <option value="1">1 день</option>
+                      <option value="7">7 дней</option>
+                      <option value="30">30 дней</option>
+                      <option value="0">Бессрочно</option>
+                    </select>
+                    <GlassButton
+                      variant="primary"
+                      loading={inviteCreateMutation.isPending}
+                      onClick={() => inviteCreateMutation.mutate()}
+                    >
+                      Создать
+                    </GlassButton>
+                  </div>
+                  <p className="text-tertiary">Пустой лимит — без ограничения использований.</p>
+                  <button type="button" className="chat-invite" onClick={() => void copyInvite()}>
+                    <Copy size={14} aria-hidden="true" />
+                    Постоянный код: {activeSpace.inviteCode}
+                  </button>
+                  {invitesQuery.isPending ? (
+                    <Spinner size={20} label={strings.common.loading} />
+                  ) : (invitesQuery.data ?? []).length === 0 ? (
+                    <p className="chat-section-empty">Одноразовых приглашений пока нет</p>
+                  ) : (
+                    (invitesQuery.data ?? []).map((invite) => {
+                      const expired = invite.expiresAt !== null && new Date(invite.expiresAt).getTime() <= Date.now();
+                      const exhausted = invite.maxUses !== null && invite.uses >= invite.maxUses;
+                      return (
+                        <div key={invite.code} className="space-invite-row">
+                          <span className="text-mono">{invite.code}</span>
+                          <span className="text-tertiary">
+                            {invite.uses}
+                            {invite.maxUses === null ? "" : ` / ${invite.maxUses}`} исп.
+                            {expired
+                              ? " · истёк"
+                              : invite.expiresAt === null
+                                ? ""
+                                : ` · до ${dateFormat.format(new Date(invite.expiresAt))}`}
+                            {exhausted ? " · использован" : ""}
+                          </span>
+                          <button
+                            type="button"
+                            className="chat-action is-danger"
+                            aria-label="Отозвать приглашение"
+                            disabled={inviteRevokeMutation.isPending}
+                            onClick={() => inviteRevokeMutation.mutate(invite.code)}
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )
+            ) : null}
+
+            {settingsTab === "danger" ? (
+              <div className="space-settings-list">
+                <section className="space-danger-block">
+                  <h3 className="title-3">Передача владения</h3>
+                  <p className="text-secondary">Владелец сможет управлять ролями и удалить пространство.</p>
+                  {activeSpace.role !== "owner" ? (
+                    <p className="text-tertiary">Доступно только владельцу.</p>
+                  ) : (
+                    <div className="space-invite-form">
+                      <select
+                        className="space-role-select"
+                        value={transferTo}
+                        aria-label="Новый владелец"
+                        onChange={(event) => setTransferTo(event.target.value)}
+                      >
+                        <option value="">Выберите участника</option>
+                        {(membersQuery.data ?? [])
+                          .filter((member) => member.role !== "owner")
+                          .map((member) => (
+                            <option key={member.userId} value={member.userId}>
+                              {member.user.displayName}
+                            </option>
+                          ))}
+                      </select>
+                      <GlassButton
+                        variant="danger"
+                        loading={transferMutation.isPending}
+                        disabled={transferTo.length === 0}
+                        onClick={() => {
+                          if (window.confirm("Передать владение пространством выбранному участнику?")) {
+                            transferMutation.mutate();
+                          }
+                        }}
+                      >
+                        Передать
+                      </GlassButton>
+                    </div>
+                  )}
+                </section>
+                <section className="space-danger-block">
+                  <h3 className="title-3">Удаление пространства</h3>
+                  <p className="text-secondary">Удалятся все каналы, сообщения и приглашения. Действие необратимо.</p>
+                  {activeSpace.role !== "owner" ? (
+                    <p className="text-tertiary">Доступно только владельцу.</p>
+                  ) : (
+                    <div className="space-invite-form">
+                      <GlassInput
+                        value={deleteConfirm}
+                        placeholder={`Введите «${activeSpace.name}»`}
+                        aria-label="Подтверждение удаления"
+                        onChange={(event) => setDeleteConfirm(event.target.value)}
+                      />
+                      <GlassButton
+                        variant="danger"
+                        loading={deleteSpaceMutation.isPending}
+                        disabled={deleteConfirm.trim() !== activeSpace.name}
+                        onClick={() => deleteSpaceMutation.mutate()}
+                      >
+                        Удалить пространство
+                      </GlassButton>
+                    </div>
+                  )}
+                </section>
+              </div>
+            ) : null}
+          </div>
+        </Modal>
+      )}
+
+      {voiceChannelId !== null ? (
+        <div className="voice-channel-bar">
+          <Volume2 size={18} aria-hidden="true" />
+          <span>{currentChannels.find((c) => c.id === voiceChannelId)?.name ?? "Голосовой канал"}</span>
+          {voiceChannel.joined && voiceChannel.conversationId === voiceChannelId ? (
+            <>
+              <span className="voice-channel-count">
+                {voiceChannel.participants.map((participant) => participant.displayName).join(", ")}
+              </span>
+              <button
+                type="button"
+                className={["chat-icon-button", voiceChannel.muted ? "is-muted" : null].filter(Boolean).join(" ")}
+                aria-label={voiceChannel.muted ? "Включить микрофон" : "Выключить микрофон"}
+                onClick={() => voiceChannel.toggleMute()}
+              >
+                {voiceChannel.muted ? <MicOff size={18} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
+              </button>
+              <button type="button" className="chat-icon-button" aria-label="Покинуть канал" onClick={() => voiceChannel.leave()}>
+                <PhoneOff size={18} aria-hidden="true" />
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="text-tertiary">Не подключено</span>
+              <GlassButton
+                type="button"
+                variant="primary"
+                loading={voiceChannel.joining}
+                disabled={sessionUser === null}
+                onClick={() => {
+                  if (sessionUser !== null) {
+                    void voiceChannel.join(voiceChannelId, {
+                      id: sessionUser.id,
+                      publicId: sessionUser.publicId,
+                      displayName: sessionUser.displayName ?? sessionUser.publicId,
+                      avatarUrl: sessionUser.avatarUrl,
+                      bio: sessionUser.bio,
+                      bannerUrl: sessionUser.bannerUrl,
+                      bannerStyle: sessionUser.bannerStyle,
+                      isAdmin: sessionUser.isAdmin
+                    });
+                  }
+                }}
+              >
+                Подключиться
+              </GlassButton>
+            </>
+          )}
+          <button
+            type="button"
+            className="chat-icon-button"
+            aria-label="Закрыть"
+            onClick={() => {
+              if (voiceChannel.conversationId === voiceChannelId) {
+                voiceChannel.leave();
+              }
+              setVoiceChannelId(null);
+            }}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
       {call.status !== "idle" ? (
         <div className="call-overlay" role="dialog" aria-modal="true">
           {call.status === "incoming" ? (
@@ -1171,6 +2180,11 @@ export const Chats = () => {
               <div className="call-meta">
                 <strong>{call.peerName ?? "Собеседник"}</strong>
                 <span>{call.status === "connected" ? "Соединено" : call.status === "outgoing" ? "Вызов…" : "Соединение…"}</span>
+                {call.secure && call.emojis.length > 0 ? (
+                  <span className="call-secure">
+                    🔒 {call.emojis.join(" ")}
+                  </span>
+                ) : null}
               </div>
               <div className="call-controls">
                 <button type="button" className="call-control" onClick={call.toggleMute} aria-label={call.muted ? "Включить микрофон" : "Выключить микрофон"}>

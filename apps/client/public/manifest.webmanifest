@@ -1,0 +1,41 @@
+{
+  "id": "/",
+  "name": "Koda — мессенджер",
+  "short_name": "Koda",
+  "description": "Мессенджер с пространствами, голосовыми каналами и звонками.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "/chats",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#070707",
+  "theme_color": "#070707",
+  "categories": ["social", "communication"],
+  "icons": [
+    {
+      "src": "/icons/koda-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/koda-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/koda-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Чаты", "short_name": "Чаты", "url": "/chats" },
+    { "name": "Друзья", "short_name": "Друзья", "url": "/friends" },
+    { "name": "Настройки", "short_name": "Настройки", "url": "/settings" }
+  ]
+}
