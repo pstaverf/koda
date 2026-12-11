@@ -11,6 +11,8 @@
   - `tsconfig.base.json`
   - `seaweedfs/`
     - `s3.json`
+  - `scripts/`
+    - `generate-vapid-keys.mjs`
   - `packages/shared/`
     - `package.json`
     - `tsconfig.json`

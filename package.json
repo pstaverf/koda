@@ -18,7 +18,8 @@
     "db:generate": "pnpm --filter @koda/server run db:generate",
     "db:migrate": "pnpm --filter @koda/server run db:migrate",
     "infra:up": "docker compose up -d",
-    "infra:down": "docker compose down"
+    "infra:down": "docker compose down",
+    "vapid:generate": "node scripts/generate-vapid-keys.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
